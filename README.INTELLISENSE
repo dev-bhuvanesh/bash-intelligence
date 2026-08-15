@@ -6,101 +6,151 @@ interactive line editor.  It is implemented entirely in C inside the
 bash/readline source tree: no plugins, no scripts, no curses, no
 external processes, no new dependencies.
 
+Nothing here changes non-interactive Bash.  Scripts, pipes and
+`bash -c` are byte-for-byte identical to upstream.
+
+
 What it does
 ------------
-* While you type the first word of a command, a bordered popup appears
-  under the cursor listing matching executables from $PATH, shell
-  builtins and reserved words -- updated after every keystroke, no TAB
-  required:
+* While you type the first word of a command, a suggestion menu
+  appears under the cursor listing matching executables from $PATH,
+  shell builtins and reserved words -- updated after every keystroke,
+  no TAB required.  Each row carries a short description where one is
+  known:
 
       $ gi
-      ┌─────────────────────┐
-      │ ⚙️ git              │
-      │ ⚙️ gio              │
-      │ ⚙️ git-shell        │
-      └─────────────────────┘
+        git                 Version control
+        ginstall-info       Update info/dir entries
+        gio                 GIO commandline tool
+        gio-querymodules    GIO module cache creation
+        gipddecode          Decode a GIPD stream into human rea...
 
-* Lines from your command history that start with what you have typed
-  appear at the top of the popup (most recent first, duplicates
-  collapsed), marked with a clock icon.  Accepting one replaces the
-  whole edit line with that command, ready to run with Enter.  The
-  history scan is bounded (last 2000 entries, in memory only), so it
-  costs microseconds regardless of HISTSIZE.
+  A command nothing is known about gets a blank description rather
+  than an invented one.
+
+* Typo tolerance: if what you have typed is not itself a known command
+  and matches few commands exactly, close spellings are offered too --
+  "cet" finds cat, "mkdr" finds mkdir, "chmdo" finds chmod.  The
+  distance measure is optimal string alignment (Levenshtein plus
+  adjacent transposition).  Set BASH_INTELLISENSE_FUZZY=0 to disable.
+
+* Frequently used command lines are promoted into the menu.  The
+  source is this shell's own session table, not the shell's history
+  list, so promotion behaves identically whatever HISTSIZE,
+  HISTCONTROL or "set +o history" are doing, and a line read from the
+  history file at startup is never suggested -- only lines actually
+  executed in this shell are counted.  A line appears from its fourth
+  use, at most four are shown, and they are ordered by how often they
+  have been used, then by how recently.  Everything is in memory only
+  and gone when the shell exits.
 
 * File arguments: after file-consuming commands (vim, nano, cat,
-  less, cp, mv, rm, code, python, tar and friends) the popup lists
-  the directory's contents - subdirectories first, then files
-  classified by type with per-type labels and colors (python,
-  javascript, image, audio, archive, makefile, ...).  Nested and ~
-  paths work like cd; accepting a directory appends '/' and drills
-  in.  Classification lives in lib/readline/fileicons.c (extension
-  table plus Makefile/Dockerfile special cases).
+  less, cp, mv, rm, code, python, tar and friends) the menu lists the
+  directory's contents - subdirectories first, then files.  Nested and
+  ~ paths work like cd; accepting a directory appends '/' and drills
+  in.  File-type classification lives in lib/readline/fileicons.c
+  (extension table plus Makefile/Dockerfile special cases) and is what
+  the lsi builtin renders.
 
 * A built-in cheat sheet: after a common command's name (ls, rm, cp,
-  grep, tar, git, apt, systemctl and two dozen more), the popup
-  offers its most-used flags and subcommands, marked with a book
-  icon.  Typing '-' after a command the table does not know offers
-  the universal options (--help, --version, -r, -v, ...).  The table
-  is static C data compiled into the shell (lib/readline/cheats.c) -
-  extend it by adding a line to the table and rebuilding.
+  grep, tar, git, apt, systemctl and many more), the menu offers its
+  flags and subcommands with real descriptions.  Typing '-' after a
+  command the tables do not cover offers the universal options
+  (--help, --version, -r, -v, ...).  A flag is only ever offered if it
+  also has a genuine description; flags without one are omitted rather
+  than shown unlabelled.  The tables are static C data compiled into
+  the shell (lib/readline/descriptions.c) - extend them by adding a
+  row and rebuilding.
 
-* After "cd " the popup lists directories only.  ".." is always first,
-  hidden directories sort last, files never appear.  Relative paths,
-  absolute paths, nested paths and ~ expansion are supported, and the
+* After "cd " the menu lists directories only.  ".." is always first,
+  hidden directories are excluded, files never appear.  Relative,
+  absolute and nested paths and ~ expansion are supported, and the
   list filters as you type ("cd Do" -> Documents, Downloads).
 
-* Icons (Unicode locale): ⚙️ command, 📁 directory, ⬅️ parent,
-  🏠 home, 🔗 symlink, 🌿 git repository, 💽 mount point, 🔌 removable
-  media, 🕘 history line, 📖 cheat-sheet hint.  Non-UTF-8 locales automatically fall back to an ASCII box
-  with [CMD], [DIR], [..], [HOM], [LNK], [GIT], [MNT], [USB], [HIS], [TIP].
+* Long result sets scroll.  At most eight rows are shown at a time; a
+  narrow scrollbar appears at the right edge when there is more, its
+  thumb sized and positioned from the total number of matches, and the
+  highlighted row is always kept in view.  When everything fits, the
+  scrollbar is not drawn.
 
-Icon modes
+* Redraws are debounced.  The expensive work waits for typing to
+  settle -- 50 ms by default, BASH_INTELLISENSE_DEBOUNCE_MS to change
+  it, 0 to disable.  Typed characters are never delayed by this; only
+  the menu refresh is.
+
+
+Appearance
 ----------
-BASH_INTELLISENSE_ICONS selects the glyph set for both the popup and
-the lsi builtin: the default is emoji (renders on any modern
-terminal); "nerd" switches to Nerd Font private-use glyphs - true
-per-language logos like the ones in editors; "fa" uses Font Awesome
-pictograms only, the flat monochrome style of the Font Awesome
-gallery.  Both non-default modes and requires a patched
-Nerd Font (e.g. JetBrainsMono Nerd Font) to be installed and selected
-in the terminal, or the icons show as empty boxes.
+The default look in a UTF-8 terminal is a flat, zsh-style menu: shaded
+rows, the name on the left, a dim italic description on the right, and
+directories marked with a trailing '/'.
+
+The menu itself draws no icons.  Earlier versions did; they were
+removed so that every suggestion type starts its name in the same
+column.  The per-type icon set is still there and is what the lsi
+builtin renders.
+
+Set BASH_INTELLISENSE_THEME=box for the classic bordered box, or
+=flat to force the flat menu.  Non-UTF-8 locales always get the ASCII
+box.
+
+
+Icon modes (lsi only)
+---------------------
+BASH_INTELLISENSE_ICONS selects the glyph set used by the lsi builtin.
+The default is "nerd": per-type Nerd Font glyphs, the true per-language
+logos editors use.  "emoji" switches to plain emoji, which render on
+any modern terminal and need no special font.  "fa" uses Font Awesome
+pictograms only, the flat monochrome style.  Both "nerd" and "fa"
+require a patched Nerd Font (e.g. JetBrainsMono Nerd Font) installed
+and selected in the terminal, or the glyphs show as empty boxes.
+
 
 The lsi builtin
 ---------------
-A new builtin, lsi, lists a directory the way the popup renders it:
-per-type icon, per-type color, '/' after directories, '*' after
-executables.  Supports -a (hidden), -l (long format) and -1 (one per
-line); grid layout otherwise.  Icons are drawn in a
-single color (a clear blue by default; BASH_INTELLISENSE_ICON_COLOR
-sets any 256-color index, or "type" to color each icon by its file
-type) and file names stay in the terminal's
-normal text color.  Icons and colors are emitted only when stdout is
-a terminal, so pipes and scripts get plain names.  The real
+A new builtin, lsi, lists a directory with per-type icons and colors,
+'/' after directories and '*' after executables.  Supports -a
+(hidden), -l (long format) and -1 (one per line); grid layout
+otherwise.  Icons are drawn in a single color (a clear blue by
+default; BASH_INTELLISENSE_ICON_COLOR takes any 256-color index, or
+"type" to color each icon by its file type) and file names keep the
+terminal's normal text color.  Icons and colors are emitted only when
+stdout is a terminal, so pipes and scripts get plain names.  The real
 /bin/ls is untouched; to make it your everyday listing:
 
     alias ls=lsi
 
-Themes
-------
-The default look in UTF-8 terminals is a flat, zsh-style menu: shaded
-rows, directory names with a trailing '/', and a dim italic type
-label (directory, command, history, hint, ...) right-aligned on each
-row.  Only directory-like entries carry an icon; when a popup has no
-directories the icon column is omitted entirely.  The lsi builtin
-keeps its full per-type icon set.  Set BASH_INTELLISENSE_THEME=box for the classic bordered box
-with icons; non-UTF-8 locales always use the ASCII box.
+An alias to that effect is predefined for interactive shells;
+BASH_INTELLISENSE_LS=0 suppresses it.
 
-Keyboard controls (only while a popup is visible)
--------------------------------------------------
-  Up / Down     move the highlight (falls back to history when no popup)
-  TAB           accept the highlighted suggestion
+
+Keyboard controls (only while a menu is visible)
+------------------------------------------------
+  Up / Down     move the highlight, previewing it inline in the edit
+                line (falls back to history when no menu is shown)
   Right arrow   accept the highlighted suggestion
-  Enter         if you moved the highlight: first Enter inserts the
-                suggestion into the line, a second Enter runs it;
+  Enter         if you moved the highlight: the first Enter commits
+                the suggestion into the line, a second Enter runs it;
                 otherwise Enter executes the line as usual
-  ESC ESC       close the popup for the current input
+  TAB           dismiss the menu and hand over to stock readline
+                completion
+  ESC ESC       close the menu and restore what you had typed
 
-Every key behaves exactly as stock readline when no popup is shown.
+Every key behaves exactly as stock readline when no menu is shown.
+Ctrl-C, Ctrl-D and Ctrl-L are deliberately not bound at all.
+
+
+Environment variables
+---------------------
+  BASH_INTELLISENSE=0|no|off     disable the feature entirely
+  BASH_INTELLISENSE_DEBOUNCE_MS  settle interval, default 50, 0 off
+  BASH_INTELLISENSE_FUZZY=0      disable typo-tolerant matching
+  BASH_INTELLISENSE_THEME        box | flat  (default: flat in UTF-8)
+  BASH_INTELLISENSE_ICONS        nerd | emoji | fa   (lsi only)
+  BASH_INTELLISENSE_ICON_COLOR   256-color index, or "type"  (lsi)
+  BASH_INTELLISENSE_LS=0         do not predefine the ls=lsi alias
+  BASH_PKG_ALIASES=0             do not predefine the pkg aliases
+
 
 Turning it off
 --------------
@@ -108,76 +158,201 @@ Turning it off
 
 The feature also disables itself automatically when stdin/stdout are
 not a terminal, when TERM is unset/dumb/emacs, or when the terminal
-does not answer cursor-position queries -- so scripts, pipes, `bash -c`
-and non-interactive shells are byte-for-byte unchanged.
+does not answer cursor-position queries -- so scripts, pipes,
+`bash -c` and non-interactive shells are byte-for-byte unchanged.
 
-Architecture
-------------
-New modules under lib/readline/ (isolated from existing code):
+
+Architecture: what is active
+----------------------------
+These modules are wired into the live suggestion path and run on every
+keystroke.  All are under lib/readline/, isolated from existing code:
 
   suggestion.c/.h  engine + readline glue.  Hooks rl_redisplay_function
-                   so the popup is recomputed after readline repaints
+                   so the menu is recomputed after readline repaints
                    the line; installs key bindings that fall through to
-                   the stock commands when no popup is visible.
+                   the stock commands when no menu is visible; owns
+                   context detection, the debounce and inline preview.
   matcher.c/.h     trie over every executable in $PATH plus registered
                    builtins/keywords.  Built lazily on first use,
                    rebuilt only when the value of $PATH changes.
                    Slab-allocated nodes; sibling lists keep memory at
                    ~1.1 MiB for 50,000 commands.
-  cache.c/.h       (1) mtime-validated directory cache (16 slots, LRU
-                   replacement) holding subdirectory listings with
-                   hidden/symlink/git/mount flags precomputed;
-                   (2) generation-checked LRU cache of complete query
-                   results (32 slots).
-  histmatch.c/.h   history source: bounded backward scan of the
-                   in-memory history list for lines matching the
-                   typed prefix, most recent first, deduplicated.
+  cache.c/.h       (1) mtime-validated directory cache holding
+                   subdirectory listings with hidden/symlink/git/mount
+                   flags precomputed; (2) generation-checked LRU cache
+                   of complete query results.
   ranking.c/.h     per-session frequency/recency table (FNV-1a hash,
                    open addressing) and the ranking comparator:
-                   exact prefix > frequency > recency > alphabetical.
+                   exact prefix > frequency > recency > popularity >
+                   alphabetical.  RAM only.
+  histmatch.c/.h   promoted command lines, read out of the ranking
+                   table above rather than the shell's history list.
+  fuzzy.c/.h       typo-tolerant fallback: optimal string alignment
+                   distance with early cutoff, scored against
+                   popularity.  Runs only when few exact matches were
+                   found and the typed word is not itself a command.
+  descriptions.c/.h  the curated data: command descriptions,
+                   tool-family fallback patterns, a popularity tier
+                   table, and per-command flag/subcommand tables.
+                   Static tables only - nothing is looked up at run
+                   time and no process is ever spawned.
+  fileicons.c/.h   extension/filename -> file-type class.  Drives lsi.
   popup.c/.h       renderer.  Plain VT100/ECMA-48 sequences on the rows
                    below the edit line, emitted as a single write(2) per
                    frame from a reused buffer.  Cursor position comes
                    from a DSR (ESC[6n) round trip; unresponsive
-                   terminals disable the popup for the session.
+                   terminals disable the menu for the session.  Owns
+                   the layout calculator and the scrollbar.
 
 Integration points (small, guarded):
-  bashline.c            initialize_readline() calls sugg_initialize()
-                        and registers builtins + reserved words.
+  bashline.c            initialize_readline() calls sugg_initialize(),
+                        registers builtins and reserved words with the
+                        matcher, and predefines the ls=lsi and pkg
+                        aliases.  This is the only touch point in the
+                        shell core.
   lib/readline/Makefile.in, Makefile.in
-                        build the five new objects into libreadline.
+                        build the new objects into libreadline.
 
 Command execution, the parser grammar and shell semantics are not
 touched.
 
+
+Architecture: implemented, tested, NOT YET CONNECTED
+----------------------------------------------------
+A second group of modules is built, unit-tested and compiled into
+libreadline.a, but is deliberately **not** called from suggestion.c
+yet.  The integration phase that connects them has not happened.
+
+  suggmodel.c/.h   one record type for every kind of suggestion
+  dbversion.c/.h   schema version and compatibility policy
+  datastore.c/.h   storage interface + in-memory backend
+  suggdb.c/.h      command and option databases
+  suggcache.c/.h   in-memory result cache with LRU eviction
+  pcache.c/.h      persistent (on-disk) suggestion cache
+  prefixidx.c/.h   command/option/directory prefix indexes
+  incremental.c/.h change detection and incremental updates
+  strpool.c/.h     shared storage for repeated strings
+  lazydesc.c/.h    deferred, once-only description resolution
+  resultwin.c/.h   bounded retrieval of the visible result window
+
+>>> These modules having no callers is expected and intentional.  It
+>>> is NOT evidence that they are dead.  Do not delete, rename or
+>>> redesign them, and do not remove their public API, on the grounds
+>>> that nothing calls it -- the code that will call it is the
+>>> integration phase, which is still to be written.
+
+They can be verified independently today: every one has its own test
+suite under tests/intellisense/, and none of their symbols is linked
+into the bash binary, which is how you can confirm they are inert.
+
+
+Architecture: removed permanently
+---------------------------------
+  cheats.c/.h              a separate cheat-sheet table, superseded by
+                           the flag tables in descriptions.c.  Removed
+                           2026-08-15; it had no callers.
+  whatis(1) live lookup    descriptions.c used to spawn whatis in a
+                           subprocess for commands outside the curated
+                           tables.  Several rounds of narrower fixes
+                           each addressed a real way that corrupted
+                           terminal output around the menu, and the
+                           corruption kept resurfacing, so the
+                           subprocess was removed entirely.  A command
+                           outside the tables now gets a blank
+                           description, which is the correct answer.
+  popup icons              see "Appearance" above.
+
+Nothing in the redraw path spawns a subprocess.  That is a hard rule,
+not an accident of the current design.
+
+
+Two data-handling rules worth knowing
+-------------------------------------
+Persistent cache, and what is never persisted.
+  Ranking and history data are RAM only, session-scoped, and gone when
+  the shell exits.  Nothing about what you type is ever written to
+  disk.
+
+  The one exception is pcache.c, which stores *discovered* data --
+  command names, normalized descriptions, option tables -- under
+  $XDG_CACHE_HOME/bash-intellisense (or ~/.cache/...) so a restart does
+  not have to rediscover them.  It is never the source of truth:
+  every byte can be rebuilt from the providers, it is validated on load
+  against a schema version, a source identity and a checksum, anything
+  failing validation is deleted rather than repaired, writes are atomic
+  (temporary file plus rename), and the directory is created lazily on
+  first write so startup performs no I/O.  Like the rest of the group
+  above, it is not yet connected.
+
+Lazy descriptions, and the redraw path.
+  lazydesc.c separates knowing that a command exists from knowing what
+  it does, and offers two entry points that are deliberately different:
+
+    sugg_lazy_peek     answers from what is already known and NEVER
+                       resolves.  It cannot block, fork, or perform
+                       I/O.  This is the one a drawing path may use.
+    sugg_lazy_resolve  may call the installed resolver, and therefore
+                       belongs outside redisplay entirely.
+
+  Resolution happens at most once per name, and a name that turns out
+  to have no description is remembered as such so it is never
+  re-derived.
+
+
 Performance (measured, see tests/intellisense/)
 -----------------------------------------------
-  one-time trie build, 50,000 executables   ~130 ms (first keystroke)
-  steady-state lookup per keystroke         ~4 µs   (target: <1 ms)
-  directory-cache hit                       ~1 µs   (one stat(2))
-  LRU result-cache hit                      ~40 ns
-  trie memory for 50,000 names              ~1.1 MiB, 577 mallocs
-  valgrind                                  0 errors, 0 leaks
+  one-time trie build, 50,000 executables   ~97 ms  (first keystroke)
+  steady-state lookup per keystroke         ~3.2 µs (target: <1 ms)
+  directory-cache hit                       ~1.4 µs (one stat(2))
+  LRU result-cache hit                      ~29 ns
+  trie memory for 50,000 names              ~1.13 MiB, 582 mallocs
 
 Typing a command never scans $PATH; typing a cd argument never re-reads
 an unchanged directory.
+
+The not-yet-connected modules carry their own benchmarks, reported by
+their suites: prefix-index lookup stays flat (~120 ns at 20,000
+entries, against ~356 µs for a linear scan), string interning removes
+most repeated bytes, and bounded retrieval selects the visible rows
+without ordering the whole result set.
+
 
 Build
 -----
   ./configure
   make
-  sudo make install
+
+  ./bash --norc -i        # try it without installing
+  sudo make install       # install system-wide
 
 No additional libraries are required beyond what bash already uses.
+
+One caveat worth knowing: configure needs to find a terminfo library
+(libncurses-dev / ncurses-devel provides it).  Without one it falls
+back to the bundled termcap, which cannot read the terminal
+description, and readline then disables bracketed paste -- with the
+result that a pasted multi-line block executes itself line by line.
+Check that configure reports "using libtinfo" rather than "using
+gnutermcap".
+
 
 Tests
 -----
   sh tests/intellisense/run.sh        # from the top of the build tree
 
-  * unit_bench.c        22 unit tests + benchmarks for the matcher,
-                        directory cache, LRU cache and ranking modules
-  * integration_pty.py  20 end-to-end tests driving the built bash on a
-                        pseudo-terminal: popup contents, filtering,
-                        ".."-first ordering, arrow keys, accept
-                        semantics, ESC-close, TERM=dumb and
+  * unit_bench.c        43 unit tests plus benchmarks for the matcher,
+                        directory cache, LRU cache, ranking, fuzzy and
+                        description modules
+  * integration_pty.py  120 end-to-end tests driving the built bash on
+                        a pseudo-terminal: menu contents, filtering,
+                        ".."-first ordering, arrow keys and inline
+                        preview, accept semantics, ESC-close, debounce,
+                        multi-line paste, TERM=dumb and
                         BASH_INTELLISENSE=0 opt-outs, ASCII fallback
+
+  The not-yet-connected modules have their own suites in the same
+  directory - data layer, in-memory cache, persistent cache, prefix
+  index, incremental updates, lifetime/ownership and efficiency -
+  which run.sh builds and runs alongside the two above.  The
+  lifetime and efficiency suites are additionally re-run under
+  AddressSanitizer and UndefinedBehaviorSanitizer where available.
