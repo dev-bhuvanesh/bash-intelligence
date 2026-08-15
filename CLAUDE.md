@@ -334,8 +334,22 @@ BASH_INTELLISENSE=0 ./bash -i    # kill switch
 5. **Never invent user-facing text.** A blank description is the correct
    output for a command nothing is known about. This rule is load-bearing
    for the descriptions tables.
-6. **Never persist anything to disk.** Ranking and history data are RAM
-   only, session scoped, gone on exit. This was an explicit decision.
+6. **Ranking and history are never persisted.** They are RAM only,
+   session scoped, gone on exit. This was an explicit decision and it
+   still holds.
+
+   The one exception is `pcache.c`, the persistent suggestion cache,
+   which writes discovered commands and option descriptions under
+   `$XDG_CACHE_HOME/bash-intellisense` so they survive a restart. It is
+   an exception on stated terms: it is never the source of truth, every
+   byte in it can be rebuilt from the providers, it is validated on
+   load against a schema version, a source identity and a checksum, and
+   anything that fails validation is deleted rather than repaired.
+   Writes are atomic (temporary file plus `rename`), the directory is
+   created lazily on first write so startup performs no I/O, and a
+   failure anywhere in the layer degrades to "not cached". Nothing
+   about a user's typing or ranking is written; a lost cache costs a
+   rebuild and nothing else.
 7. **Never spawn a subprocess during redraw.** This caused a long-running
    terminal-corruption bug. The curated tables exist precisely so the
    redraw path needs no external process.

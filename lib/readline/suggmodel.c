@@ -35,6 +35,7 @@
 #endif
 
 #include "xmalloc.h"
+#include "strpool.h"
 #include "suggmodel.h"
 
 /* Copy S, mapping both NULL and "" to NULL: the two mean the same thing
@@ -52,6 +53,28 @@ dup_or_null (const char *s)
   p = (char *)xmalloc (n + 1);
   memcpy (p, s, n + 1);
   return p;
+}
+
+/* Descriptions and owners are shared through the string pool rather
+   than copied per entry.  These two fields are where the repetition
+   actually is - every option of a command repeats that command's name,
+   every entry of a directory listing repeats one description - while a
+   name is close to unique and is the key everything hashes and sorts
+   on, so it stays a plain private copy.
+
+   The split is why interning costs nothing to read: an interned string
+   is an ordinary char *, and the hash is paid once, here, when the
+   entry is built. */
+static char *
+share_or_null (const char *s)
+{
+  return (char *) sugg_intern (s);
+}
+
+static void
+unshare (char *s)
+{
+  sugg_intern_release (s);
 }
 
 /* Treat NULL and "" alike when comparing an owner. */
@@ -83,8 +106,8 @@ sugg_entry_clear (sugg_entry_t *e)
   if (e == 0)
     return;
   xfree (e->name);
-  xfree (e->desc);
-  xfree (e->parent);
+  unshare (e->desc);
+  unshare (e->parent);
   sugg_entry_init (e);
 }
 
@@ -121,8 +144,8 @@ sugg_entry_set (sugg_entry_t *e, int kind, int origin, const char *parent,
      cannot leave E half-written: it is either fully the old value or
      fully the new one. */
   nn = dup_or_null (name);
-  nd = dup_or_null (desc);
-  np = dup_or_null (parent);
+  nd = share_or_null (desc);
+  np = share_or_null (parent);
 
   sugg_entry_clear (e);
 

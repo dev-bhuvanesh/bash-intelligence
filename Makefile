@@ -317,14 +317,17 @@ READLINE_SOURCE	= $(RL_LIBSRC)/rldefs.h $(RL_LIBSRC)/rlconf.h \
 		  $(RL_LIBSRC)/popup.h \
 		  $(RL_LIBSRC)/suggmodel.h $(RL_LIBSRC)/dbversion.h \
 		  $(RL_LIBSRC)/datastore.h $(RL_LIBSRC)/suggdb.h \
-		  $(RL_LIBSRC)/suggcache.h $(RL_LIBSRC)/pcache.h $(RL_LIBSRC)/prefixidx.h $(RL_LIBSRC)/incremental.h \
+		  $(RL_LIBSRC)/suggcache.h $(RL_LIBSRC)/pcache.h $(RL_LIBSRC)/prefixidx.h $(RL_LIBSRC)/incremental.h $(RL_LIBSRC)/strpool.h \
+		  $(RL_LIBSRC)/lazydesc.h $(RL_LIBSRC)/resultwin.h \
 		  $(RL_LIBSRC)/suggestion.c $(RL_LIBSRC)/matcher.c \
 		  $(RL_LIBSRC)/cache.c $(RL_LIBSRC)/ranking.c \
 		  $(RL_LIBSRC)/popup.c $(RL_LIBSRC)/histmatch.c \
 		  $(RL_LIBSRC)/cheats.c $(RL_LIBSRC)/fileicons.c \
 		  $(RL_LIBSRC)/suggmodel.c $(RL_LIBSRC)/dbversion.c \
 		  $(RL_LIBSRC)/datastore.c $(RL_LIBSRC)/suggdb.c \
-		  $(RL_LIBSRC)/suggcache.c $(RL_LIBSRC)/pcache.c $(RL_LIBSRC)/prefixidx.c $(RL_LIBSRC)/incremental.c
+		  $(RL_LIBSRC)/suggcache.c $(RL_LIBSRC)/pcache.c $(RL_LIBSRC)/prefixidx.c $(RL_LIBSRC)/incremental.c \
+		  $(RL_LIBSRC)/strpool.c $(RL_LIBSRC)/lazydesc.c \
+		  $(RL_LIBSRC)/resultwin.c
 
 READLINE_OBJ	= $(RL_LIBDIR)/readline.o $(RL_LIBDIR)/funmap.o \
 		  $(RL_LIBDIR)/parens.o $(RL_LIBDIR)/search.o \

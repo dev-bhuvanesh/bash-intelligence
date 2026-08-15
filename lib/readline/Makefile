@@ -108,7 +108,7 @@ HISTOBJ = history.o histexpand.o histfile.o histsearch.o shell.o savestring.o \
 TILDEOBJ = tilde.o
 COLORSOBJ = colors.o parse-colors.o
 SUGGOBJ = suggestion.o matcher.o cache.o ranking.o popup.o histmatch.o cheats.o descriptions.o fileicons.o fuzzy.o \
-	  suggmodel.o dbversion.o datastore.o suggdb.o suggcache.o pcache.o prefixidx.o incremental.o
+	  suggmodel.o dbversion.o datastore.o suggdb.o suggcache.o pcache.o prefixidx.o incremental.o strpool.o lazydesc.o resultwin.o
 OBJECTS = readline.o vi_mode.o funmap.o keymaps.o parens.o search.o \
 	  rltty.o complete.o bind.o isearch.o display.o signals.o \
 	  util.o kill.o undo.o macro.o input.o callback.o terminal.o \
@@ -407,6 +407,11 @@ prefixidx.o: suggcache.h
 incremental.o: incremental.c incremental.h suggmodel.h datastore.h suggdb.h
 incremental.o: suggcache.h prefixidx.h pcache.h xmalloc.h
 incremental.o: ${BUILD_DIR}/config.h
+strpool.o: strpool.c strpool.h xmalloc.h ${BUILD_DIR}/config.h
+lazydesc.o: lazydesc.c lazydesc.h strpool.h xmalloc.h ${BUILD_DIR}/config.h
+resultwin.o: resultwin.c resultwin.h prefixidx.h suggmodel.h xmalloc.h
+resultwin.o: ${BUILD_DIR}/config.h
+suggmodel.o: strpool.h
 prefixidx.o: xmalloc.h ${BUILD_DIR}/config.h
 compat.o: compat.c
 complete.o: complete.c

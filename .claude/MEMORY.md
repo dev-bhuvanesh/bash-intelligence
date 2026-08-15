@@ -124,9 +124,29 @@ rows in `descriptions.c` exist precisely so the redraw path needs no external
 process. This is why the dead `whatis(1)` machinery (K2) was abandoned rather
 than finished.
 
-**D3. Nothing is persisted to disk.**
+**D3. Ranking and history are never persisted.** *(amended 2026-08-15)*
 Ranking and history data are RAM-only and session-scoped, gone on exit. An
-explicit choice, not an omission — do not add a cache file.
+explicit choice, not an omission.
+
+The rule used to read "nothing is persisted to disk". That was accurate
+until the persistent suggestion cache (`pcache.c`) was built, and it was
+left standing for several phases while the code contradicted it — long
+enough to be worth recording as a hazard rather than just fixing. A rule
+the code disagrees with is worse than no rule: the next session either
+trusts it and reverts working code, or stops trusting the document.
+
+The exception is bounded and deliberate: `pcache.c` writes *discovered
+data* — command names, normalized descriptions, option tables — under
+`$XDG_CACHE_HOME/bash-intellisense`. It never writes anything about the
+user's typing. It is never the source of truth, every byte can be rebuilt
+from the providers, it is validated on load (schema version, source
+identity, checksum, size), whatever fails validation is deleted, writes
+are atomic via `rename`, and the directory is created lazily so startup
+does no I/O.
+
+*Why:* "do not add a cache file" was the old wording and it is now wrong.
+The live constraint is narrower — **do not persist ranking or history** —
+and nothing should widen it back.
 
 **D4. `_rl_input_available()` is not a poll.**
 It waits up to `_keyboard_input_timeout` (100 ms by default) because it

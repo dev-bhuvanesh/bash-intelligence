@@ -78,8 +78,10 @@ the change achieves. Check every one before declaring work done.
    `whatis`, `apt`. This caused a long-lived terminal-corruption bug. The
    curated tables in `descriptions.c` exist precisely so the redraw path
    needs no external process.
-3. **Nothing is persisted to disk.** Ranking and history data are RAM-only,
-   session-scoped, gone on exit. Deliberate.
+3. **Ranking and history are never persisted.** They are RAM-only,
+   session-scoped, gone on exit. Deliberate, and still true.
+   The persistent suggestion cache (`pcache.c`) is the one thing that
+   writes to disk, on stated terms — see [§8.6](#8-known-dead-ends).
 4. **Never touch `/bin/bash`. Never run `chsh`.** Never make this build a
    login shell. Test with `./bash --norc -i`.
 5. **Key bindings must fall through.** With no popup visible, every bound
@@ -439,6 +441,16 @@ Recorded so nobody rediscovers them.
    `0 = emoji (default)`, but `icon_set()` returns `ICONS_NERD` when the
    variable is unset ([popup.c:604](../lib/readline/popup.c#L604)). The code
    is right; the comment is wrong.
+6. **The persistent cache is a deliberate exception to the "nothing is
+   persisted" rule.** `pcache.c` writes discovered commands and option
+   descriptions under `$XDG_CACHE_HOME/bash-intellisense`. It is not a
+   dead end and not an oversight: it is never authoritative, everything
+   in it can be rebuilt from the providers, it is validated on load
+   against a schema version, a source identity and a checksum, anything
+   failing validation is deleted, writes are atomic via `rename`, and
+   the directory is created lazily so startup does no I/O. Ranking and
+   history are still never written. Do not "fix" this back.
+
 5. **`README.INTELLISENSE` is stale.** Still describes popup icons, which are
    pinned off ([popup.c:1034](../lib/readline/popup.c#L1034)); still claims
    emoji is the default icon mode; does not mention fuzzy search, debouncing
