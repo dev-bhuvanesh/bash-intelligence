@@ -714,6 +714,80 @@ item_label (const sugg_item_t *it)
   return type_labels[it->icon];
 }
 
+/* ---- scrollbar --------------------------------------------------- */
+
+/* What the scrollbar gutter shows on one content row. */
+#define SCROLL_NONE	0	/* the list fits: no gutter at all */
+#define SCROLL_TRACK	1	/* gutter, but not under the thumb */
+#define SCROLL_THUMB	2	/* the thumb itself */
+
+/* Scrollbar geometry for one frame.  THUMB is its height in rows and is
+   0 when the whole candidate list fits in the window, which is how the
+   renderers know to draw no gutter at all. */
+typedef struct scrollbar
+{
+  int thumb;			/* thumb height in rows, 0 = no scrollbar */
+  int top;			/* first thumb row, relative to the window */
+}
+scrollbar_t;
+
+/* Derive the thumb from the scroll window: COUNT candidates, VISIBLE
+   rows on screen, FIRST the index at the top of the window.  This is
+   the single source of scrollbar geometry - both themes render it, so
+   the flat menu and the box frame can never disagree about where the
+   user is in the list.  Pure arithmetic on the window state the caller
+   has already clamped, so it costs nothing on the keystroke path and
+   automatically covers every mode (commands, flags, directories,
+   files) without any of them knowing a scrollbar exists. */
+static void
+scrollbar_compute (int count, int visible, int first, scrollbar_t *sb)
+{
+  int thumb, span, travel;
+
+  sb->thumb = sb->top = 0;
+  if (visible <= 0 || count <= visible)
+    return;			/* everything fits: nothing to indicate */
+
+  /* Thumb height is the visible fraction of the list, rounded to the
+     nearest row, but never smaller than one: a list of several hundred
+     would otherwise round away to nothing and leave the gutter blank. */
+  thumb = (visible * visible + count / 2) / count;
+  if (thumb < 1)
+    thumb = 1;
+  if (thumb > visible)
+    thumb = visible;
+
+  /* Map the window offset onto the rows the thumb can travel over.  The
+     two endpoints are pinned rather than rounded: the thumb has to touch
+     the top when the first item is showing and the bottom when the last
+     one is, because "it stops moving" is how the eye reads the end of a
+     list.  Rounding alone leaves it a row short on both ends. */
+  span = count - visible;	/* > 0 here */
+  travel = visible - thumb;
+  if (first <= 0)
+    sb->top = 0;
+  else if (first >= span)
+    sb->top = travel;
+  else
+    sb->top = (first * travel + span / 2) / span;
+
+  if (sb->top < 0)
+    sb->top = 0;
+  else if (sb->top > travel)
+    sb->top = travel;
+  sb->thumb = thumb;
+}
+
+/* What row I of the window (0-based) shows in the gutter. */
+static int
+scroll_row_kind (const scrollbar_t *sb, int i)
+{
+  if (sb->thumb <= 0)
+    return SCROLL_NONE;
+  return (i >= sb->top && i < sb->top + sb->thumb) ? SCROLL_THUMB
+						   : SCROLL_TRACK;
+}
+
 /* ---- flat theme: layout ------------------------------------------ */
 
 /* The geometry of one popup frame, computed once per draw and handed
@@ -726,7 +800,13 @@ item_label (const sugg_item_t *it)
    1 + icon_field + name_col + SUGG_NAME_GAP relative to start_col -
    regardless of how long that row's own name happens to be.  WIDTH is
    the same on every row, which is what keeps the shaded background a
-   clean rectangle. */
+   clean rectangle.
+
+   That trailing column is also the scrollbar gutter when the list is
+   longer than the window.  Reusing the pad column rather than adding
+   one keeps WIDTH identical with and without a scrollbar, so a popup
+   does not change shape as the candidate count crosses the window
+   size, and no measurement here has to know about scrolling. */
 typedef struct flat_layout
 {
   int start_row, start_col;	/* Y, X of the first row (1-based)   */
@@ -835,10 +915,11 @@ fit_label (const char *label, int cols, char *buf, size_t bufsz)
 /* Append one flat-theme row: " name<gap>description " on a shaded
    strip, the description left-aligned in dim italic at the column LO
    fixed for every row; the selected row uses a light strip with dark
-   text, like a menu highlight. */
+   text, like a menu highlight.  SCROLL is this row's SCROLL_* gutter
+   state, rendered in the trailing column. */
 static void
 emit_flat_row (const sugg_item_t *it, int selected,
-	       const flat_layout_t *lo, int unicode)
+	       const flat_layout_t *lo, int unicode, int scroll)
 {
   const char *text = it->text;
   int icon = it->icon;
@@ -913,7 +994,20 @@ emit_flat_row (const sugg_item_t *it, int selected,
      same width on every row. */
   for (i = 0; i < lo->desc_col - dw; i++)
     out_str (" ");
-  out_str (" \033[0m\033[0K");
+
+  /* The trailing column: the scrollbar gutter while the list scrolls,
+     otherwise the plain pad.  Both are exactly one column wide, so the
+     frame keeps its width either way.  The gutter is drawn as a
+     coloured space rather than a block glyph because a space is one
+     column in every locale - no wcwidth guesswork, and it degrades to
+     an unremarkable blank on a terminal without 256 colours, which is
+     the same failure mode the rest of the popup already has. */
+  if (scroll == SCROLL_NONE)
+    out_str (" \033[0m");
+  else
+    out_str (scroll == SCROLL_THUMB ? "\033[0m\033[48;5;250m \033[0m"
+				    : "\033[0m\033[48;5;238m \033[0m");
+  out_str ("\033[0K");
 }
 
 /* Append one popup content row: "| <icon> <text><pad> |".  Terminals
@@ -922,10 +1016,16 @@ emit_flat_row (const sugg_item_t *it, int selected,
    U+1F558 by two), so each icon's width is measured with the same
    wcwidth-based function used for the text and padded out to a fixed
    ICON_UTF8_WIDTH-column field; the right border then lands in the
-   same column on every row. */
+   same column on every row.
+
+   SCROLL is this row's SCROLL_* gutter state.  The box theme has no pad
+   column to spare, so the thumb is drawn over the right border itself:
+   the frame keeps its width and the bar reads as a thickening of the
+   edge it already has.  SCROLL_TRACK is the plain border, which is
+   exactly the faint groove a track should look like. */
 static void
 emit_row (const char *text, int icon, int selected, int inner, int unicode,
-	  int field)
+	  int field, int scroll)
 {
   const char *istr;
   int iw, tw, pad, i;
@@ -956,7 +1056,10 @@ emit_row (const char *text, int icon, int selected, int inner, int unicode,
     out_str (" ");
   if (selected)
     out_str ("\033[0m");
-  out_str (unicode ? " \033[90m\342\224\202\033[0m" : " \033[90m|\033[0m");
+  if (scroll == SCROLL_THUMB)
+    out_str (unicode ? " \033[97m\342\226\210\033[0m" : " \033[97m#\033[0m");
+  else
+    out_str (unicode ? " \033[90m\342\224\202\033[0m" : " \033[90m|\033[0m");
   out_str ("\033[0K");
 }
 
@@ -994,6 +1097,7 @@ sugg_popup_draw (sugg_item_t *items, int count, int sel,
   int start_row, start_col, below, nscroll;
   flat_layout_t lo = { 0 };	/* only used when FLAT; initialized so the
 				   box theme's path cannot read it stale */
+  scrollbar_t sb = { 0, 0 };
   char seq[32];
 
   if (popup_disabled || count <= 0)
@@ -1049,6 +1153,13 @@ sugg_popup_draw (sugg_item_t *items, int count, int sel,
     win_first = count - visible;
   if (win_first < 0)
     win_first = 0;
+
+  /* The scrollbar is derived from the window that was just clamped, so
+     it always agrees with what is about to be drawn - including the
+     wrap-around from the last item back to the first, where the window
+     jumps rather than steps.  Nothing above this point knows about it,
+     which is why one implementation covers every popup mode. */
+  scrollbar_compute (count, visible, win_first, &sb);
 
   /* Descriptions are resolved lazily, right here, only for the
      window about to be drawn - not for the whole match list back in
@@ -1145,7 +1256,8 @@ sugg_popup_draw (sugg_item_t *items, int count, int sel,
 	{
 	  out_goto (lo.start_row + i, lo.start_col);
 	  emit_flat_row (&items[win_first + i],
-			 (win_first + i) == sel, &lo, unicode);
+			 (win_first + i) == sel, &lo, unicode,
+			 scroll_row_kind (&sb, i));
 	}
     }
   else
@@ -1156,7 +1268,8 @@ sugg_popup_draw (sugg_item_t *items, int count, int sel,
 	{
 	  out_goto (start_row + 1 + i, start_col);
 	  emit_row (items[win_first + i].text, items[win_first + i].icon,
-		    (win_first + i) == sel, inner, unicode, iconw);
+		    (win_first + i) == sel, inner, unicode, iconw,
+		    scroll_row_kind (&sb, i));
 	}
       out_goto (start_row + 1 + visible, start_col);
       emit_border (1, inner, unicode);
