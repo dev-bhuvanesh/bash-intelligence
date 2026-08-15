@@ -10,8 +10,10 @@ file in the same session.
 
 ## Project overview
 
-This is **GNU Bash 5.3 source** (vanilla upstream, base commit `cca626d`
-"vanilla bash-5.3") with two custom features grafted on:
+This is **GNU Bash 5.3 source** with two custom features grafted on.
+The base commit is `005ba84 "BASE: Bash 5.3 project"`, which already
+contained the whole Phase-0 feature; everything after it was added in
+later sessions.
 
 1. **Bash IntelliSense** — a VS-Code-style live suggestion popup for the
    interactive line editor. It appears *while you type*, with no TAB
@@ -98,19 +100,57 @@ Everything else lives in new files under `lib/readline/`, plus
 | `Makefile.in` | `pkgmgr.c`/`pkgmgr.o`; readline source/object lists |
 | `builtins/Makefile.in` | `pkg.def` and `lsi.def` wiring |
 
-### IntelliSense modules (all new, all in `lib/readline/`)
+### IntelliSense modules — ACTIVE (in the live keystroke path)
+
+All new, all flat in `lib/readline/`.  These nine are the ones
+`suggestion.c`/`popup.c` actually call.
+
 
 | File | Responsibility |
 |---|---|
-| `suggestion.c/.h` | Engine and readline glue. Redisplay hook, the five modes, context detection, `cmd_arg_types[]`, key bindings, accept/preview logic, debounce. The biggest and most central file. |
+| `suggestion.c/.h` | Engine and readline glue. Redisplay hook, the four modes, context detection, `cmd_arg_types[]`, key bindings, accept/preview logic, debounce. The biggest and most central file. |
 | `matcher.c/.h` | Trie over every `$PATH` executable plus registered builtins/keywords. Slab-allocated, rebuilt only when `$PATH` changes. Also `sugg_matcher_foreach()`, a non-allocating enumerator used by fuzzy search. |
 | `cache.c/.h` | mtime-validated directory listing cache, and a generation-checked LRU of complete query results. |
 | `histmatch.c/.h` | Promoted command lines from the engine's own session table in `ranking.c`, not the shell's history list. Session-only. |
 | `ranking.c/.h` | Per-session frequency/recency tables (RAM only). Comparator: exact prefix → frequency → recency → global popularity → alphabetical. |
 | `popup.c/.h` | Renderer. Plain VT100/ECMA-48 escapes, one `write(2)` per frame, cursor position via a DSR (`ESC[6n`) round trip. Contains the layout calculator (`compute_flat_layout`) kept separate from row rendering. |
-| `descriptions.c/.h` | The large data file (~2585 rows, ~2369 unique commands): curated command descriptions, 61 tool-family fallback patterns, a global popularity tier table, and per-command flag/subcommand tables with descriptions. |
+| `descriptions.c/.h` | The large data file (2504 table rows): curated command descriptions, 61 tool-family fallback patterns, a global popularity tier table, and per-command flag/subcommand tables with descriptions. |
 | `fileicons.c/.h` | Extension/filename → icon class. Used by `lsi` (and by file-mode classification). |
 | `fuzzy.c/.h` | Typo-tolerant matching: optimal string alignment distance (Levenshtein **plus adjacent transposition**) with early cutoff, scored against popularity. |
+
+### IntelliSense modules — UNWIRED (built, tested, not connected)
+
+Eleven further modules exist under `lib/readline/`.  They are compiled
+into `libreadline.a` and each has its own test suite, but **nothing in
+`suggestion.c` calls them yet.**
+
+| File | Responsibility |
+|---|---|
+| `suggmodel.c/.h` | `sugg_entry_t` — one record type for every kind of suggestion (command, option, file, directory) |
+| `dbversion.c/.h` | Schema version and the OK / MIGRATE / REBUILD compatibility policy |
+| `datastore.c/.h` | Storage interface (insert/lookup/update/remove/exists) plus an in-memory backend |
+| `suggdb.c/.h` | Command and option databases; owns the lifetime announcement hook |
+| `suggcache.c/.h` | In-memory result cache: chained hash threaded through an intrusive LRU |
+| `pcache.c/.h` | Persistent on-disk cache: sharded by (kind, scope), versioned, checksummed, atomic writes |
+| `prefixidx.c/.h` | Command/option/directory prefix indexes; sorted arrays yielding zero-copy ranges |
+| `incremental.c/.h` | Change detection and targeted incremental updates across db/cache/index |
+| `strpool.c/.h` | Interning for repeated strings (descriptions and owners) |
+| `lazydesc.c/.h` | Deferred, once-only description resolution with negative memoization |
+| `resultwin.c/.h` | Bounded selection of the visible window out of a large result set |
+
+> **Zero callers is the intended state, not dead code.**  The
+> integration phase that connects these to `suggestion.c` has not been
+> written.  Verify it yourself: every module is in the archive
+> (`ar t lib/readline/libreadline.a`) and **none of their symbols is in
+> the `bash` binary** (`nm bash | grep -w sugg_cmddb_add` → nothing).
+>
+> Do not delete these modules, their public API, their `_ready()` /
+> `_stats()` predicates, or their tests on the grounds that nothing
+> calls them.
+
+They *are* wired to each other — `strpool` ← `suggmodel` ← every other
+layer — so they can be exercised and benchmarked today through their
+suites.
 
 ### Software assistant
 
@@ -170,6 +210,11 @@ Everything else lives in new files under `lib/readline/`, plus
 * **Plain-text popup** — the popup draws **no icons**; directories are
   marked by a trailing `/` and a text label. `lsi` keeps the full icon
   set.
+* **Scrolling with a scrollbar** — at most `SUGG_POPUP_VISIBLE` (8) rows
+  are shown; a one-column gutter at the right edge carries a thumb sized
+  and positioned from the total match count, and the highlighted row is
+  always kept in view. When everything fits, no gutter is drawn and the
+  frame width is unchanged.
 * **`pkg` builtin** — install/update/delete/info/download with
   distro detection, name resolution, vendor recipes, snap awareness, and
   a confirmation gate.
@@ -192,8 +237,10 @@ Everything else lives in new files under `lib/readline/`, plus
 
 ## Build
 
-Standard autotools flow; this checkout is **already configured**
-(`config.status` and generated `Makefile`s exist).
+Standard autotools flow.  This checkout **is configured and built**
+(verified 2026-08-16): `config.status`, the generated `Makefile`s,
+`config.h`, `./bash` and `lib/readline/libreadline.a` all exist, and
+`.termlib/libtinfo.so` is in place.
 
 ```sh
 make                 # builds ./bash
@@ -269,16 +316,34 @@ and don't `git add` them.
 sh tests/intellisense/run.sh
 ```
 
-Two parts, both must pass:
+**Eleven suites, 1,105 assertions**, all must pass:
 
-* `unit_bench.c` — **43 tests** plus benchmarks. Compiles the data
-  modules standalone (no readline, no terminal) with stub allocators
-  that also do memory accounting. Includes a 50,000-command benchmark
-  asserting sub-millisecond lookups.
-* `integration_pty.py` — **113 tests** driving the built `./bash` over a
-  pseudo-terminal. It emulates just enough VT100 to satisfy the renderer
-  (it answers `ESC[6n` with a synthetic `ESC[row;colR`) and asserts on
-  the raw byte stream.
+| Suite | Count | Covers |
+|---|---|---|
+| `datalayer_test.c` | 149 | model, store, databases, versioning |
+| `incremental_test.c` | 140 | change detection, targeting, consistency |
+| `efficiency_test.c` | 130 | dedup, lazy resolution, bounded retrieval |
+| `integration_pty.py` | 120 | the live shell over a pseudo-terminal |
+| `pcache_test.c` | 101 | on-disk storage, validation, atomic writes |
+| `cache_test.c` | 89 | lookup, metadata, size, LRU eviction |
+| `prefixidx_test.c` | 83 | command / option / directory indexes |
+| `lifetime_test.c` | 60 | ownership, use-after-free |
+| `unit_bench.c` | 43 | matcher, dircache, LRU, ranking, fuzzy |
+
+`unit_bench.c` compiles the Phase-0 data modules standalone (no readline,
+no terminal) with stub allocators that also do memory accounting, and
+includes a 50,000-command benchmark asserting sub-millisecond lookups.
+`integration_pty.py` drives the built `./bash` over a pseudo-terminal,
+emulating just enough VT100 to satisfy the renderer (it answers `ESC[6n`
+with a synthetic `ESC[row;colR`) and asserting on the raw byte stream.
+
+`run.sh` additionally re-runs the `lifetime` and `efficiency` suites
+under **AddressSanitizer + UndefinedBehaviorSanitizer** where available:
+without instrumentation a freed entry usually still returns plausible
+bytes and those suites pass with the defect present.
+
+The suite has **one** shared source-file definition; do not reintroduce
+per-suite link lists.
 
 Requires `python3` and a built `./bash`.
 
@@ -351,7 +416,11 @@ BASH_INTELLISENSE=0 ./bash -i    # kill switch
    rebuild and nothing else.
 7. **Never spawn a subprocess during redraw.** This caused a long-running
    terminal-corruption bug. The curated tables exist precisely so the
-   redraw path needs no external process.
+   redraw path needs no external process. This is also why `lazydesc.c`
+   splits its two entry points: `sugg_lazy_peek` answers only from what
+   is already stored and **never** resolves, forks or blocks — it is the
+   one a drawing path may call — while `sugg_lazy_resolve` may invoke a
+   resolver and belongs outside redisplay entirely.
 8. **Never touch `/bin/bash`**, never run `chsh`, never make this build
    the login shell. Use `./bash --norc -i` on demand.
 9. Keep the conservative C89/C90 dialect and `config.h` feature tests
@@ -451,30 +520,28 @@ All user-visible text, comments and documentation must be checked for
 These are recorded so future sessions do not rediscover them or trust
 stale text.
 
-0. **Sources are tracked on the `intellisense` branch.** They were
-   untracked, which is why re-running the `bash-popup-v4.0` install
-   sequence (`cp -v ./lib/readline/*.c …`) silently discarded them
-   several times with no way to recover.  That sequence still
-   overwrites the working tree; recover with
-   `git checkout -- lib/readline/ pkgmgr.c builtins/*.def`.
-3. **`README.INTELLISENSE` is stale.** It still describes popup icons
-   ("⚙️ command, 📁 directory, ⬅️ parent", "Only directory-like entries
-   carry an icon"), which were removed — the popup is now plain text. It
-   also says the default icon mode is emoji, but the code and tests use
-   **nerd** as the default. It does not mention fuzzy search, debouncing
-   or inline preview at all.
+0. **Build artifacts are committed.** Commit `7ec2c1c` swept ~243 of
+   them into git — `bash`, `libreadline.a`, `*.o`, generated Makefiles,
+   `config.log`.  Every rebuild therefore shows a dozen binaries as
+   modified and `git status` is permanently noisy.  Do not `git add`
+   more of them, and do not clean them up unasked: removing them is a
+   destructive operation on the owner's commits.
+3. **`OLD_CHAT_CONTEXT.md` is a transcript, not an inventory.** Every
+   line is prefixed `[CHAT]`, marking it as what a prior conversation
+   *said*.  Its module table still lists `cheats.c/.h`, which no longer
+   exists.  Read it for rationale; do not read it as current state, and
+   do not rewrite it — editing a transcript falsifies the record.
 4. **`SUGG_HIST_MIN_USES` comment is imprecise.** The constant is `3` and
    the comment says "appear only after this many uses", but the test is
    `freq <= min_uses → skip`, so a line appears from its **4th** use. The
    behaviour is intended and covered by tests; only the wording is off.
 5. **Top-level `Makefile.in` dependency lists are incomplete.**
-   `descriptions.c`/`.o` and `fuzzy.c`/`.o` are missing from the
-   `READLINE_SOURCE` / readline object lists, although the other eight
-   modules are present. `lib/readline/Makefile.in` (`SUGGOBJ`) has all
-   ten, so the library links correctly. I could not demonstrate a stale
-   build from this, because the top level reaches `libreadline.a`
-   through `$(LIBDEP)` and the sub-make does its own dependency
-   checking — treat it as a consistency defect, not a known breakage.
+   `descriptions.c` and `fuzzy.c` are missing from `READLINE_SOURCE`.
+   All eleven Phase 2–7 modules *are* listed; only those two Phase-0
+   files are not.  `SUGGOBJ` in `lib/readline/Makefile.in` is what
+   actually compiles, and the top level reaches `libreadline.a` through
+   `$(LIBDEP)`, so nothing breaks — it affects `make dist` / `make tags`
+   only.  A consistency defect, not a breakage.
 6. **Popup width can grow while scrolling, in principle.** Descriptions
    are resolved lazily for the visible window only, so `desc_col` reflects
    what has been resolved so far. Not reproduced in testing across five
