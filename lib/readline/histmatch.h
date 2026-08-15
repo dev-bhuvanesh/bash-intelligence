@@ -21,9 +21,7 @@
 #ifndef _SUGG_HISTMATCH_H_
 #define _SUGG_HISTMATCH_H_
 
-/* How many history entries are scanned (most recent first) and how
-   many distinct matches are surfaced in the popup. */
-#define SUGG_HIST_SCAN	2000
+/* How many distinct matches are surfaced in the popup. */
 #define SUGG_HIST_SHOW	4
 #define SUGG_HIST_MIN_USES	3	/* appear only after this many uses */
 

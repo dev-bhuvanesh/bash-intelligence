@@ -8,20 +8,22 @@
      1. Curated tables in descriptions.c, covering the commands and
 	flags people type constantly (ls, cp, grep, git, man, ...).
 
-     2. For a command NOT in the curated table, a one-time lookup
-	against the system's own whatis(1) database (built by
-	mandb(8) from installed man pages) - the same "authoritative
-	source" a person would consult by hand.  The result is cached
-	in memory for the rest of the session, so the lookup happens
-	at most once per command name: the popup never re-spawns a
-	process on a later keystroke for a name it has already
-	resolved (or already found nothing for).
+     2. Tool-family patterns, for names the tables do not list
+	individually but whose family is recognizable.
 
-   Flags never get a live lookup - per-flag documentation cannot be
-   parsed reliably out of --help or man page text in bounded time, so
-   only flags with a curated description are ever offered; anything
-   without one is simply not suggested, rather than shown unlabeled
-   or fake. */
+   Nothing here consults the system at run time.  An earlier design
+   looked a missing command up in the whatis(1) database by spawning a
+   subprocess; several rounds of narrower fixes each addressed a real
+   way that corrupted terminal output around the popup, and the
+   corruption kept resurfacing, so the subprocess was removed
+   entirely.  A command outside both sources gets a blank description,
+   which is the correct answer - never a placeholder.
+
+   Flags are curated only: per-flag documentation cannot be parsed
+   reliably out of --help or man page text in bounded time, so only
+   flags with a real description are ever offered; anything without
+   one is simply not suggested, rather than shown unlabeled or
+   fake. */
 
 /* Copyright (C) 2026 Free Software Foundation, Inc.
 
@@ -55,11 +57,6 @@
    re-fetching (though in practice it never changes once cached). */
 extern const char *sugg_cmd_description (const char *cmd);
 
-/* Reset the per-redraw budget of NEW (uncached) whatis(1) lookups;
-   call once at the start of computing a fresh set of popup items,
-   before any sugg_cmd_description() call for that redraw. */
-extern void sugg_live_lookup_reset (void);
-
 /* How commonly CMD is used across Linux systems worldwide, as a
    coarse tier (0 = most common); commands not in the table return a
    large number so they sort after every known one.  Used only to
@@ -78,11 +75,10 @@ extern int sugg_cmd_is_noise (const char *name);
    whose description comes back NULL here. */
 extern const char *sugg_flag_description (const char *cmd, const char *flag);
 
-/* The full NULL-terminated list of curated flags for CMD (parallel
-   to sugg_cheat_lookup, but sourced from the same table that backs
-   sugg_flag_description, so every flag it returns is guaranteed to
-   have a real description).  Returns NULL when CMD has no curated
-   flags. */
+/* The full NULL-terminated list of curated flags for CMD, sourced
+   from the same table that backs sugg_flag_description, so every flag
+   it returns is guaranteed to have a real description.  Returns NULL
+   when CMD has no curated flags. */
 extern const char * const *sugg_desc_flag_list (const char *cmd);
 
 /* The universal flags offered for a command with no curated entry of

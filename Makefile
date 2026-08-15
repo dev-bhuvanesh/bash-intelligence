@@ -313,7 +313,7 @@ READLINE_SOURCE	= $(RL_LIBSRC)/rldefs.h $(RL_LIBSRC)/rlconf.h \
 		  $(RL_LIBSRC)/histsearch.c $(RL_LIBSRC)/histfile.c \
 		  $(RL_LIBSRC)/suggestion.h $(RL_LIBSRC)/matcher.h \
 		  $(RL_LIBSRC)/cache.h $(RL_LIBSRC)/ranking.h \
-		  $(RL_LIBSRC)/histmatch.h $(RL_LIBSRC)/cheats.h $(RL_LIBSRC)/fileicons.h \
+		  $(RL_LIBSRC)/histmatch.h $(RL_LIBSRC)/fileicons.h \
 		  $(RL_LIBSRC)/popup.h \
 		  $(RL_LIBSRC)/suggmodel.h $(RL_LIBSRC)/dbversion.h \
 		  $(RL_LIBSRC)/datastore.h $(RL_LIBSRC)/suggdb.h \
@@ -322,7 +322,7 @@ READLINE_SOURCE	= $(RL_LIBSRC)/rldefs.h $(RL_LIBSRC)/rlconf.h \
 		  $(RL_LIBSRC)/suggestion.c $(RL_LIBSRC)/matcher.c \
 		  $(RL_LIBSRC)/cache.c $(RL_LIBSRC)/ranking.c \
 		  $(RL_LIBSRC)/popup.c $(RL_LIBSRC)/histmatch.c \
-		  $(RL_LIBSRC)/cheats.c $(RL_LIBSRC)/fileicons.c \
+		  $(RL_LIBSRC)/fileicons.c \
 		  $(RL_LIBSRC)/suggmodel.c $(RL_LIBSRC)/dbversion.c \
 		  $(RL_LIBSRC)/datastore.c $(RL_LIBSRC)/suggdb.c \
 		  $(RL_LIBSRC)/suggcache.c $(RL_LIBSRC)/pcache.c $(RL_LIBSRC)/prefixidx.c $(RL_LIBSRC)/incremental.c \
@@ -346,7 +346,7 @@ READLINE_OBJ	= $(RL_LIBDIR)/readline.o $(RL_LIBDIR)/funmap.o \
 		  $(RL_LIBDIR)/colors.o $(RL_LIBDIR)/parse-colors.o \
 		  $(RL_LIBDIR)/suggestion.o $(RL_LIBDIR)/matcher.o \
 		  $(RL_LIBDIR)/cache.o $(RL_LIBDIR)/ranking.o \
-		  $(RL_LIBDIR)/popup.o $(RL_LIBDIR)/histmatch.o $(RL_LIBDIR)/cheats.o $(RL_LIBDIR)/fileicons.o
+		  $(RL_LIBDIR)/popup.o $(RL_LIBDIR)/histmatch.o $(RL_LIBDIR)/fileicons.o
 
 HIST_LIBSRC = $(LIBSRC)/readline
 HIST_LIBDIR = $(dot)/$(LIBSUBDIR)/readline

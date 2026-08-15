@@ -44,11 +44,11 @@ terminfo `LDFLAGS` reintroduces the paste bug (D1).
 **S3. IntelliSense sources are flat in `lib/readline/`.** *(verified
 2026-08-15)*
 Ten modules: `suggestion`, `matcher`, `cache`, `ranking`, `popup`,
-`histmatch`, `cheats`, `descriptions`, `fileicons`, `fuzzy`. `SUGGOBJ`
+`histmatch`, `descriptions`, `fileicons`, `fuzzy`. `SUGGOBJ`
 (`lib/readline/Makefile.in:110`) lists exactly those ten, flat, and
 `Makefile.in:314-338` references them as `$(RL_LIBSRC)/<name>.c`.
-`lib/readline/intellisense/` exists but is **empty** — a layout migration
-that is not part of this branch.
+There is no `lib/readline/intellisense/` subdirectory (an empty one existed
+and was removed in the 2026-08-15 cleanup).
 *Why it matters:* root `CLAUDE.md` documents the `intellisense/` layout
 throughout. New sources go **flat**; the build does not look in the subdir.
 
@@ -187,19 +187,26 @@ the split.
 
 ## K — Known-broken, dead, or stale (deliberately not fixed)
 
-**K1. `cheats.c` / `cheats.h` are dead code.** *(verified 2026-08-15)*
-`suggestion.c` still `#include`s `cheats.h` but never calls
-`sugg_cheat_lookup()` or `sugg_cheat_universal`. Flag hints come from
-`descriptions.c` (`sugg_desc_flag_list`, `sugg_universal_flags`). Still
-compiled and linked into `SUGGOBJ`.
+**K1. `cheats.c` / `cheats.h` — REMOVED 2026-08-15.**
+They were dead: `suggestion.c` included the header but never called
+`sugg_cheat_lookup()` or `sugg_cheat_universal`, and flag hints come from
+`descriptions.c` (`sugg_desc_flag_list`, `sugg_universal_flags`). Proven by
+symbol trace — the only apparent outside reference was a *comment* in
+`descriptions.h`. Files, `SUGGOBJ` entry, dependency rules and the orphaned
+include are all gone.
 
-**K2. Dead `whatis(1)` machinery in `descriptions.c`.**
-`run_whatis()` and `sugg_live_cmd_description()` are fully implemented but
-unreachable — `sugg_cmd_description()` never calls them.
-`sugg_live_lookup_reset()` *is* called from `popup.c` and `suggestion.c`, but
-only resets a budget nothing live reads, so both call sites are no-ops. The
-file's header comment still describes the old design and is wrong. Killed by
-D2.
+**K2. Dead `whatis(1)` machinery in `descriptions.c` — REMOVED 2026-08-15.**
+About 320 lines: `run_whatis()`, `sugg_live_cmd_description()`,
+`sanitize_and_truncate()`, the live-lookup cache, the spawn-gap throttle and
+`sugg_live_lookup_reset()`. GCC confirmed `sugg_live_cmd_description` was
+"defined but not used", which made the whole chain beneath it unreachable.
+
+*Worth knowing:* it contained a live `fork`/`execlp` reachable only if
+someone wired it back up — a standing invitation to violate D2 from the
+redraw path. Removing it removed that hazard, not just the bytes. The two
+`sugg_live_lookup_reset()` call sites in `popup.c`/`suggestion.c` were
+no-ops and went with it, along with seven includes that existed only for
+the subprocess code.
 
 **K3. `README.INTELLISENSE` is stale.**
 Describes popup icons (removed — D8), claims emoji is the default icon mode
@@ -224,12 +231,13 @@ description table per keystroke, so it was left alone.
 **K7. `run.sh` unit-tests only six of the ten modules.** *(verified
 2026-08-15)*
 It compiles `matcher`, `cache`, `ranking`, `fileicons`, `descriptions`,
-`fuzzy`. **`suggestion.c`, `popup.c`, `histmatch.c` and `cheats.c` have no
+`fuzzy`. **`suggestion.c`, `popup.c` and `histmatch.c` have no
 unit coverage** — they are exercised only through the pty suite. Weight
 manual checking accordingly when a change lands in those four.
 
-**K8. `lib/readline/intellisense/` is an empty directory.** Ignore it; do not
-"restore" files into it. See S3.
+**K8. `lib/readline/intellisense/` — REMOVED 2026-08-15.** It was an empty
+directory left by a layout migration that never happened on this branch.
+Sources go flat in `lib/readline/`. See S3.
 
 ---
 
@@ -283,3 +291,43 @@ Nothing here has been compiled or tested, so no claim in either `CLAUDE.md`
 about runtime behaviour has been confirmed on this tree. First task that
 needs a build should run `.claude/CLAUDE.md` §3 in full and record the result
 here.
+
+---
+
+## C — Cleanup audit, 2026-08-15
+
+**C1. What was removed, and how it was proven.**
+`cheats.c/.h` (dead module), ~320 lines of `whatis(1)` machinery in
+`descriptions.c`, the empty `intellisense/` directory, `SUGG_HIST_SCAN`
+(a constant referenced only by a stale comment), and includes left
+unused by those removals. Proof in each case was a symbol trace
+(`nm --undefined-only`, `nm --defined-only` cross-referenced against every
+`.c`/`.h`/`.def`/`.py` in the tree) or an explicit compiler
+"defined but not used" — never "it looks unused".
+
+**C2. What was deliberately NOT removed, and why.**
+Several public symbols in the phase 2-7 data layer have no callers:
+`sugg_lazy_ready`, `sugg_incr_ready`, `sugg_index_update`,
+`sugg_optindex_remove`, `sugg_entry_same`, `sugg_intern_bytes`,
+`sugg_watch_path` and others. **These are not dead — they are not yet
+wired.** Those layers are built and tested but deliberately not
+integrated into `suggestion.c`, so "no callers" is their expected state
+and removing them would delete the API the integration phase is meant to
+use. Do not "clean up" this list without checking integration status
+first.
+
+**C3. Genuinely dead but left alone, on purpose.**
+* `sugg_rank_line_uses` (`ranking.c`) — zero callers; the promotion path
+  reads `freq` directly through `sugg_rank_lines`. It is half of a
+  documented public pair with `sugg_rank_note_line`, in a module that
+  *is* wired, so removing half an API was judged worse than the ~13 dead
+  lines.
+* `sugg_hist_mark_session_start` — an empty function with one call site
+  in `suggestion.c` and a comment explaining that it deliberately does
+  nothing. An intentional stub, not an oversight.
+
+**C4. Duplication left in place.** FNV-1a is implemented separately in
+`suggmodel.c`, `strpool.c`, `lazydesc.c` and `pcache.c`. Each copy is
+`static` and a few lines; consolidating would create a cross-module
+dependency for no measurable gain, and the brief was to remove dead code,
+not to refactor working code.

@@ -18,11 +18,14 @@
    along with Readline.  If not, see <http://www.gnu.org/licenses/>.
 
    The popup's history source: previously executed command lines whose
-   text starts with what the user has typed so far, most recent first.
-   The scan walks the in-memory history list backwards and stops after
-   SUGG_HIST_SCAN entries, so its cost is bounded no matter how large
-   HISTSIZE is.  No filesystem access, no allocation beyond the
-   returned matches. */
+   text starts with what the user has typed so far.
+
+   The lines come from the engine's own session table in ranking.c, not
+   from the shell's history list, so promotion behaves identically
+   whatever HISTSIZE, HISTCONTROL or "set +o history" are doing, and a
+   line loaded from the history file at startup is never suggested -
+   only lines actually executed in this shell are counted.  No
+   filesystem access, no allocation beyond the returned matches. */
 
 #define READLINE_LIBRARY
 
@@ -30,19 +33,6 @@
 #  include <config.h>
 #endif
 
-#include <sys/types.h>
-#include <stdio.h>
-#include <string.h>
-
-#if defined (HAVE_STDLIB_H)
-#  include <stdlib.h>
-#else
-#  include "ansi_stdlib.h"
-#endif
-
-#include "rldefs.h"
-#include "history.h"
-#include "xmalloc.h"
 #include "ranking.h"
 #include "histmatch.h"
 

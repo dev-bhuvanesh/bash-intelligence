@@ -1163,11 +1163,7 @@ sugg_popup_draw (sugg_item_t *items, int count, int sel,
 
   /* Descriptions are resolved lazily, right here, only for the
      window about to be drawn - not for the whole match list back in
-     suggestion.c, which can run into the hundreds.  Scrolling to a
-     part of the list nothing has looked at yet is exactly the case
-     that needs a fresh lookup budget, so it is reset on every draw,
-     not just when the typed prefix changes. */
-  sugg_live_lookup_reset ();
+     suggestion.c, which can run into the hundreds. */
   for (i = win_first; i < win_first + visible && i < count; i++)
     if (items[i].icon == SUGG_ICON_CMD && items[i].desc == 0)
       items[i].desc = sugg_cmd_description (items[i].text);

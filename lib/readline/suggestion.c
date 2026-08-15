@@ -61,7 +61,6 @@
 
 #include "suggestion.h"
 #include "histmatch.h"
-#include "cheats.h"
 #include "fuzzy.h"
 #include "fileicons.h"
 #include "descriptions.h"
@@ -671,7 +670,6 @@ compute_items (void)
   cur_mode = SUGG_MODE_NONE;
   region_start = 0;
   anchor_cols = 0;
-  sugg_live_lookup_reset ();
 
   line = rl_line_buffer;
   end = rl_end;

@@ -105,13 +105,12 @@ Everything else lives in new files under `lib/readline/`, plus
 | `suggestion.c/.h` | Engine and readline glue. Redisplay hook, the five modes, context detection, `cmd_arg_types[]`, key bindings, accept/preview logic, debounce. The biggest and most central file. |
 | `matcher.c/.h` | Trie over every `$PATH` executable plus registered builtins/keywords. Slab-allocated, rebuilt only when `$PATH` changes. Also `sugg_matcher_foreach()`, a non-allocating enumerator used by fuzzy search. |
 | `cache.c/.h` | mtime-validated directory listing cache, and a generation-checked LRU of complete query results. |
-| `histmatch.c/.h` | Bounded backward scan of in-memory history (`SUGG_HIST_SCAN` 2000 entries), deduped, most recent first. Session-only. |
+| `histmatch.c/.h` | Promoted command lines from the engine's own session table in `ranking.c`, not the shell's history list. Session-only. |
 | `ranking.c/.h` | Per-session frequency/recency tables (RAM only). Comparator: exact prefix → frequency → recency → global popularity → alphabetical. |
 | `popup.c/.h` | Renderer. Plain VT100/ECMA-48 escapes, one `write(2)` per frame, cursor position via a DSR (`ESC[6n`) round trip. Contains the layout calculator (`compute_flat_layout`) kept separate from row rendering. |
 | `descriptions.c/.h` | The large data file (~2585 rows, ~2369 unique commands): curated command descriptions, 61 tool-family fallback patterns, a global popularity tier table, and per-command flag/subcommand tables with descriptions. |
 | `fileicons.c/.h` | Extension/filename → icon class. Used by `lsi` (and by file-mode classification). |
 | `fuzzy.c/.h` | Typo-tolerant matching: optimal string alignment distance (Levenshtein **plus adjacent transposition**) with early cutoff, scored against popularity. |
-| `cheats.c/.h` | **Dead code — see Known issues.** Superseded by the flag tables in `descriptions.c`. |
 
 ### Software assistant
 
@@ -458,18 +457,6 @@ stale text.
    several times with no way to recover.  That sequence still
    overwrites the working tree; recover with
    `git checkout -- lib/readline/ pkgmgr.c builtins/*.def`.
-1. **`cheats.c` / `cheats.h` are dead code.** `suggestion.c` still
-   `#include`s `cheats.h` but never calls `sugg_cheat_lookup()` or
-   `sugg_cheat_universal`; flag hints come from `descriptions.c`
-   (`sugg_desc_flag_list`, `sugg_universal_flags`). The module is still
-   compiled and linked into `SUGGOBJ`.
-2. **Dead `whatis(1)` machinery in `descriptions.c`.** `run_whatis()` and
-   `sugg_live_cmd_description()` are fully implemented but unreachable —
-   `sugg_cmd_description()` never calls them. `sugg_live_lookup_reset()`
-   *is* called from `popup.c` and `suggestion.c`, but it only resets a
-   budget that nothing live reads, so both call sites are no-ops. The
-   file's header comment (line ~22) still describes the old design and is
-   wrong; the accurate comment is at the real call site.
 3. **`README.INTELLISENSE` is stale.** It still describes popup icons
    ("⚙️ command, 📁 directory, ⬅️ parent", "Only directory-like entries
    carry an icon"), which were removed — the popup is now plain text. It

@@ -34,15 +34,15 @@ State of this checkout, verified 2026-08-15.
 
 ### Where the code actually lives
 
-The ten IntelliSense modules are **flat in `lib/readline/`**:
+The IntelliSense modules are **flat in `lib/readline/`**:
 
 ```
 suggestion  matcher  cache  ranking  popup
-histmatch   cheats   descriptions  fileicons  fuzzy
+histmatch   descriptions  fileicons  fuzzy
 ```
 
-`lib/readline/intellisense/` exists but is **empty**. Do not put new sources
-there, and do not "restore" files into it — the build does not look there.
+There is no `lib/readline/intellisense/` subdirectory; new sources go flat
+alongside the rest.
 `SUGGOBJ` ([lib/readline/Makefile.in:110](../lib/readline/Makefile.in#L110))
 lists exactly those ten objects, flat.
 
@@ -52,7 +52,7 @@ These are not nitpicks — each one will waste a session if you trust it.
 
 | Root CLAUDE.md claims | This tree actually has |
 |---|---|
-| Modules under `lib/readline/intellisense/` | Flat in `lib/readline/`; the subdir is empty |
+| Modules under `lib/readline/intellisense/` | Flat in `lib/readline/`; no such subdir |
 | Branch `intellisense`, 3 commits | Branch `dev-bhuvanesh`, 1 commit |
 | `sysprov.c/.h` provides `SUGG_MODE_LIST` | **No `sysprov.c` at all.** No `SUGG_MODE_LIST` |
 | 5 suggestion modes | 4 — `CMD`, `CD`, `ARG`, `FILE` ([suggestion.c:77-81](../lib/readline/suggestion.c#L77-L81)) |
@@ -189,7 +189,7 @@ Requires `python3` and a built `./bash`.
 
 > **`run.sh` compiles only six of the ten modules** — `matcher`, `cache`,
 > `ranking`, `fileicons`, `descriptions`, `fuzzy`. `suggestion.c`, `popup.c`,
-> `histmatch.c` and `cheats.c` are **not** unit-tested; they are covered only
+> `histmatch.c` is **not** unit-tested; it is covered only
 > through the pty suite. A change confined to those four is exercised
 > exclusively by the integration tests — weight your manual checking
 > accordingly.
@@ -279,7 +279,6 @@ Everything downstream switches on the **type**, never the name.
 | `descriptions.c/.h` | 3281 lines, ~2504 table rows: curated command descriptions, tool-family fallback patterns, global popularity tiers, per-command flag/subcommand tables. |
 | `fileicons.c/.h` | Extension/filename → icon class. Drives `lsi`. |
 | `fuzzy.c/.h` | Optimal string alignment distance (Levenshtein **plus adjacent transposition**) with early cutoff, scored against popularity. |
-| `cheats.c/.h` | **Dead code.** See [§8](#8-known-dead-ends). |
 
 ### Tuning constants
 
@@ -289,7 +288,6 @@ Everything downstream switches on the **type**, never the name.
 | `SUGG_POPUP_VISIBLE` | 8 | [suggestion.h](../lib/readline/suggestion.h) |
 | `SUGG_DEBOUNCE_DEFAULT_MS` | 50 | [suggestion.c:888](../lib/readline/suggestion.c#L888) |
 | `SUGG_DEBOUNCE_MAX_MS` | 1000 | [suggestion.c:889](../lib/readline/suggestion.c#L889) |
-| `SUGG_HIST_SCAN` | 2000 | [histmatch.h:26](../lib/readline/histmatch.h#L26) |
 | `SUGG_HIST_MIN_USES` | 3 | [histmatch.h:28](../lib/readline/histmatch.h#L28) |
 | `SUGG_FUZZY_MIN_EXACT` | 5 | [fuzzy.h:32](../lib/readline/fuzzy.h#L32) |
 | `DSR_MAX_FAILURES` | 3 | [popup.c:76](../lib/readline/popup.c#L76) |
@@ -424,19 +422,6 @@ added.
 
 Recorded so nobody rediscovers them.
 
-1. **`cheats.c` / `cheats.h` are dead code.** `suggestion.c` still
-   `#include`s `cheats.h` but never calls `sugg_cheat_lookup()` or
-   `sugg_cheat_universal`. Flag hints come from `descriptions.c`
-   (`sugg_desc_flag_list`, `sugg_universal_flags`). Still compiled and linked
-   into `SUGGOBJ`.
-2. **Dead `whatis(1)` machinery in `descriptions.c`.** `run_whatis()` and
-   `sugg_live_cmd_description()` are fully implemented but unreachable —
-   `sugg_cmd_description()` never calls them. `sugg_live_lookup_reset()` *is*
-   called from `popup.c` and `suggestion.c`, but only resets a budget nothing
-   live reads, so both call sites are no-ops. The file's header comment
-   describes the old design and is wrong.
-3. **`lib/readline/intellisense/` is an empty directory.** A layout migration
-   that is not present in this branch. Ignore it.
 4. **Stale comment at [popup.c:591](../lib/readline/popup.c#L591)** — says
    `0 = emoji (default)`, but `icon_set()` returns `ICONS_NERD` when the
    variable is unset ([popup.c:604](../lib/readline/popup.c#L604)). The code
