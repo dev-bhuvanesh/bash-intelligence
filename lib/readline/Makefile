@@ -107,7 +107,8 @@ HISTOBJ = history.o histexpand.o histfile.o histsearch.o shell.o savestring.o \
 	  mbutil.o
 TILDEOBJ = tilde.o
 COLORSOBJ = colors.o parse-colors.o
-SUGGOBJ = suggestion.o matcher.o cache.o ranking.o popup.o histmatch.o cheats.o descriptions.o fileicons.o fuzzy.o
+SUGGOBJ = suggestion.o matcher.o cache.o ranking.o popup.o histmatch.o cheats.o descriptions.o fileicons.o fuzzy.o \
+	  suggmodel.o dbversion.o datastore.o suggdb.o suggcache.o pcache.o prefixidx.o incremental.o
 OBJECTS = readline.o vi_mode.o funmap.o keymaps.o parens.o search.o \
 	  rltty.o complete.o bind.o isearch.o display.o signals.o \
 	  util.o kill.o undo.o macro.o input.o callback.o terminal.o \
@@ -391,6 +392,22 @@ cheats.o: cheats.c cheats.h ${BUILD_DIR}/config.h
 fuzzy.o: fuzzy.c fuzzy.h matcher.h descriptions.h rlshell.h xmalloc.h ${BUILD_DIR}/config.h
 descriptions.o: descriptions.c descriptions.h ${BUILD_DIR}/config.h
 fileicons.o: fileicons.c fileicons.h suggestion.h ${BUILD_DIR}/config.h
+suggmodel.o: suggmodel.c suggmodel.h xmalloc.h ${BUILD_DIR}/config.h
+dbversion.o: dbversion.c dbversion.h ${BUILD_DIR}/config.h
+datastore.o: datastore.c datastore.h suggmodel.h dbversion.h xmalloc.h
+datastore.o: ${BUILD_DIR}/config.h
+suggdb.o: suggdb.c suggdb.h datastore.h suggmodel.h dbversion.h xmalloc.h
+suggdb.o: ${BUILD_DIR}/config.h
+suggcache.o: suggcache.c suggcache.h suggmodel.h xmalloc.h
+suggcache.o: ${BUILD_DIR}/config.h
+pcache.o: pcache.c pcache.h suggmodel.h dbversion.h datastore.h suggdb.h
+pcache.o: xmalloc.h ${BUILD_DIR}/config.h
+prefixidx.o: prefixidx.c prefixidx.h suggmodel.h datastore.h suggdb.h
+prefixidx.o: suggcache.h
+incremental.o: incremental.c incremental.h suggmodel.h datastore.h suggdb.h
+incremental.o: suggcache.h prefixidx.h pcache.h xmalloc.h
+incremental.o: ${BUILD_DIR}/config.h
+prefixidx.o: xmalloc.h ${BUILD_DIR}/config.h
 compat.o: compat.c
 complete.o: complete.c
 display.o: display.c
