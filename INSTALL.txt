@@ -1,0 +1,13 @@
+Bash IntelliSense - complete files (v16: C# + wider file coverage, color modes;
+32 unit + 66 integration tests)
+
+INSTALL OVER YOUR EXISTING TREE:
+    cp -rv ./ ~/Desktop/project/bash/bash-shell/bash-5.3/
+    cd ~/Desktop/project/bash/bash-shell/bash-5.3
+    touch aclocal.m4 configure config.h.in
+    ./config.status
+    make
+    sh tests/intellisense/run.sh   (expect 32 passed, then 66 passed)
+
+Nerd icons (after installing a Nerd Font in your terminal):
+    BASH_INTELLISENSE_ICONS=nerd ./bash --norc

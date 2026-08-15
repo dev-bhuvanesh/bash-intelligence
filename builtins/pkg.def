@@ -1,0 +1,683 @@
+This file is pkg.def, from which is created pkg.c.
+It implements the builtin "pkg" in Bash.
+
+Copyright (C) 2026 Free Software Foundation, Inc.
+
+This file is part of GNU Bash, the Bourne Again SHell.
+
+Bash is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+Bash is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with Bash.  If not, see <http://www.gnu.org/licenses/>.
+
+$PRODUCES pkg.c
+
+$BUILTIN pkg
+$FUNCTION pkg_builtin
+$SHORT_DOC pkg install|update|delete|info|download software name...
+Install, update, remove or describe software by its everyday name.
+
+Detects the distribution and its package manager (apt, dnf, yum,
+pacman, zypper, apk), resolves the name you typed to the package name
+used there, and builds the right command.
+
+    pkg download visual studio code
+    pkg install visual studio code
+    pkg update steam
+    pkg delete google chrome
+    pkg info vlc media player
+
+download uses a curated database of the official installation
+commands (mostly snaps, which behave the same on every distribution)
+and runs them after showing them; names not in that database are
+reported as unrecognized.
+
+If the software is already installed, install reports that and stops
+without downloading anything; use update to upgrade it.
+
+install, update and delete always print the command first and run it
+only after you answer y at the confirmation prompt; nothing is
+executed on your behalf.  info is read only and needs no
+confirmation.
+
+Options:
+  -y	assume yes: skip the prompt (for use in your own scripts)
+  -n	dry run: print the command and exit without running it
+
+The interactive aliases install, update, delete and info map to these
+subcommands; disable them by setting BASH_PKG_ALIASES=0 before
+starting the shell.
+
+Exit Status:
+The status of the package manager command, or non-zero on a usage
+error, an unknown package manager, or a declined confirmation.
+$END
+
+#include <config.h>
+
+#include "../bashtypes.h"
+
+#if defined (HAVE_UNISTD_H)
+#  include <unistd.h>
+#endif
+
+#include <stdio.h>
+#include <string.h>
+
+#include "../bashansi.h"
+#include "../bashintl.h"
+#include "../shell.h"
+#include "../pkgmgr.h"
+#include "common.h"
+#include "bashgetopt.h"
+
+#define PKG_OP_INSTALL	1
+#define PKG_OP_UPDATE	2
+#define PKG_OP_DELETE	3
+#define PKG_OP_INFO	4
+#define PKG_OP_DOWNLOAD	5
+
+/* Join the remaining words into one name: "visual studio code". */
+static char *
+join_words (WORD_LIST *list)
+{
+  WORD_LIST *l;
+  size_t n;
+  char *out;
+
+  n = 1;
+  for (l = list; l; l = l->next)
+    n += strlen (l->word->word) + 1;
+  out = (char *)xmalloc (n);
+  out[0] = '\0';
+  for (l = list; l; l = l->next)
+    {
+      strcat (out, l->word->word);
+      if (l->next)
+	strcat (out, " ");
+    }
+  return out;
+}
+
+/* Run CMD through the shell's own parser and executor.  The string is
+   consumed by parse_and_execute. */
+static int
+run_command (char *cmd)
+{
+  return parse_and_execute (savestring (cmd), "pkg", SEVAL_NOHIST|SEVAL_NOFREE);
+}
+
+/* Non-zero when PKG is installed according to the backend. */
+static int
+package_installed_p (pkg_backend_t b, const char *pkg)
+{
+  char *q;
+  int r;
+
+  q = pkg_cmd_installed_query (b, pkg);
+  if (q == 0)
+    return 0;
+  r = run_command (q);
+  free (q);
+  return r == EXECUTION_SUCCESS;
+}
+
+/* Non-zero when PKG can be installed from the repositories that are
+   configured right now. */
+static int
+package_available_p (pkg_backend_t b, const char *pkg)
+{
+  char *q;
+  int r;
+
+  q = pkg_cmd_available_query (b, pkg);
+  if (q == 0)
+    return 1;			/* cannot tell: do not block the user */
+  r = run_command (q);
+  free (q);
+  return r == EXECUTION_SUCCESS;
+}
+
+/* Ask the user to confirm CMD.  Returns non-zero to proceed.  Reads
+   from the terminal, so a non-interactive shell must pass -y. */
+static int
+confirm (const char *cmd)
+{
+  char buf[64];
+
+  printf ("\n  command: %s\n", cmd);
+  fflush (stdout);
+
+  if (interactive_shell == 0 || isatty (fileno (stdin)) == 0)
+    {
+      builtin_error (_("not an interactive shell: rerun with -y to confirm"));
+      return 0;
+    }
+
+  printf ("  run it? [y/N] ");
+  fflush (stdout);
+  if (fgets (buf, sizeof (buf), stdin) == 0)
+    {
+      printf ("\n");
+      return 0;
+    }
+  return buf[0] == 'y' || buf[0] == 'Y';
+}
+
+/* "download <software name>": look the name up in the curated
+   database, show the official command or commands, and run them only
+   after the user agrees. */
+static int
+download_builtin_op (WORD_LIST *args, int assume_yes, int dry_run)
+{
+  const char *cmds[PKG_DOWNLOAD_MAX_CMDS];
+  const char *canon;
+  char *name;
+  char buf[64];
+  int n, i, r, needs_snap;
+
+  name = join_words (args);
+  n = pkg_download_cmds (name, cmds, PKG_DOWNLOAD_MAX_CMDS);
+  if (n == 0)
+    {
+      printf ("Software \"%s\" is not recognized.\n", name);
+      printf ("No installation command is available.\n");
+      free (name);
+      return (EXECUTION_FAILURE);
+    }
+
+  /* Already on the system?  Say so and stop, exactly as install
+     does, instead of handing the work to snap or apt only for them
+     to report it. */
+  {
+    char *check;
+
+    check = pkg_download_check_cmd (name);
+    if (check)
+      {
+	int present;
+
+	present = run_command (check) == EXECUTION_SUCCESS;
+	free (check);
+	if (present)
+	  {
+	    canon = pkg_download_match (name);
+	    printf ("%s is already installed on this system.\n",
+		    canon ? canon : name);
+	    printf ("Nothing to download.\n");
+	    free (name);
+	    return (EXECUTION_SUCCESS);
+	  }
+      }
+  }
+
+  canon = pkg_download_match (name);
+  if (canon && strcmp (canon, name) != 0)
+    printf ("Software:  %s (%s)\n", canon, name);
+  else
+    printf ("Software:  %s\n", canon ? canon : name);
+  free (name);
+
+  printf ("\nThe following command%s will be executed:\n",
+	  (n > 1) ? "s" : "");
+  for (i = 0; i < n; i++)
+    printf ("    %s\n", cmds[i]);
+
+  /* A snap command on a system without snapd would just fail; say so
+     while the user still has the choice. */
+  needs_snap = 0;
+  for (i = 0; i < n; i++)
+    if (strstr (cmds[i], "snap install"))
+      needs_snap = 1;
+  if (needs_snap && pkg_tool_present ("snap") == 0)
+    printf ("\nnote: snap is not installed on this system, so this "
+	    "command will not work\n      until you install snapd "
+	    "(\"install snapd\").\n");
+
+  if (dry_run)
+    {
+      printf ("\n(dry run: nothing was executed)\n");
+      return (EXECUTION_SUCCESS);
+    }
+
+  if (assume_yes == 0)
+    {
+      if (interactive_shell == 0 || isatty (fileno (stdin)) == 0)
+	{
+	  builtin_error (_("not an interactive shell: rerun with -y to confirm"));
+	  return (EXECUTION_FAILURE);
+	}
+      printf ("\nContinue? (Y/n) ");
+      fflush (stdout);
+      if (fgets (buf, sizeof (buf), stdin) == 0)
+	{
+	  printf ("\n");
+	  return (EXECUTION_FAILURE);
+	}
+      /* Y is the default here: only an explicit n declines. */
+      if (buf[0] == 'n' || buf[0] == 'N')
+	{
+	  printf ("Cancelled.\n");
+	  return (EXECUTION_FAILURE);
+	}
+    }
+
+  printf ("\n");
+  fflush (stdout);
+  r = EXECUTION_SUCCESS;
+  for (i = 0; i < n; i++)
+    {
+      r = run_command ((char *)cmds[i]);
+      if (r != EXECUTION_SUCCESS)
+	{
+	  builtin_error (_("command failed: %s"), cmds[i]);
+	  break;			/* do not run later steps blindly */
+	}
+    }
+  return r;
+}
+
+int
+pkg_builtin (WORD_LIST *list)
+{
+  int opt, assume_yes, dry_run, op, r, installed;
+  char *name, *pkg, *cmd;
+  const char *repo_vendor;
+  pkg_backend_t backend;
+
+  assume_yes = dry_run = 0;
+  repo_vendor = 0;
+  reset_internal_getopt ();
+  while ((opt = internal_getopt (list, "yn")) != -1)
+    {
+      switch (opt)
+	{
+	case 'y': assume_yes = 1; break;
+	case 'n': dry_run = 1; break;
+	CASE_HELPOPT;
+	default:
+	  builtin_usage ();
+	  return (EX_USAGE);
+	}
+    }
+  list = loptend;
+
+  if (list == 0 || list->next == 0)
+    {
+      builtin_usage ();
+      return (EX_USAGE);
+    }
+
+  if (strcmp (list->word->word, "install") == 0)
+    op = PKG_OP_INSTALL;
+  else if (strcmp (list->word->word, "update") == 0 ||
+	   strcmp (list->word->word, "upgrade") == 0)
+    op = PKG_OP_UPDATE;
+  else if (strcmp (list->word->word, "delete") == 0 ||
+	   strcmp (list->word->word, "delet") == 0 ||	/* common typo */
+	   strcmp (list->word->word, "del") == 0 ||
+	   strcmp (list->word->word, "remove") == 0 ||
+	   strcmp (list->word->word, "uninstall") == 0)
+    op = PKG_OP_DELETE;
+  else if (strcmp (list->word->word, "info") == 0 ||
+	   strcmp (list->word->word, "show") == 0)
+    op = PKG_OP_INFO;
+  else if (strcmp (list->word->word, "download") == 0)
+    op = PKG_OP_DOWNLOAD;
+  else
+    {
+      builtin_error (_("%s: unknown operation; use install, update, delete or info"),
+		     list->word->word);
+      return (EX_USAGE);
+    }
+
+  /* download works from the curated database of official commands
+     and does not need a package manager to be detected first. */
+  if (op == PKG_OP_DOWNLOAD)
+    return download_builtin_op (list->next, assume_yes, dry_run);
+
+  /* Software installed by "download" is usually a snap, which the
+     distribution's package manager knows nothing about.  Check that
+     database first so "delete steam" removes the snap, and "update
+     steam" refreshes it, instead of reporting that steam is not
+     installed. */
+  if (op == PKG_OP_UPDATE)
+    {
+      char *dlname, *check;
+
+      dlname = join_words (list->next);
+      check = pkg_download_check_cmd (dlname);
+      if (check)
+	{
+	  int present;
+
+	  present = run_command (check) == EXECUTION_SUCCESS;
+	  free (check);
+	  if (present)
+	    {
+	      char *up;
+	      const char *canon;
+
+	      /* Snaps refresh in place; a downloaded .deb is upgraded
+		 by fetching and installing the current one again. */
+	      up = pkg_download_update_cmd (dlname);
+	      if (up == 0)
+		up = pkg_download_joined_cmd (dlname);
+	      if (up)
+		{
+		  canon = pkg_download_match (dlname);
+		  printf ("  software:        %s\n", canon ? canon : dlname);
+		  printf ("  installed from:  %s\n",
+			  pkg_download_source (dlname) ? "snap" : "download");
+		  printf ("  status:          installed\n");
+		  free (dlname);
+
+		  if (dry_run)
+		    {
+		      printf ("\n  command: %s\n  (dry run: nothing was "
+			      "executed)\n", up);
+		      free (up);
+		      return (EXECUTION_SUCCESS);
+		    }
+		  if (assume_yes == 0 && confirm (up) == 0)
+		    {
+		      printf ("  cancelled.\n");
+		      free (up);
+		      return (EXECUTION_FAILURE);
+		    }
+		  printf ("\n");
+		  fflush (stdout);
+		  r = run_command (up);
+		  free (up);
+		  return r;
+		}
+	    }
+	}
+      free (dlname);
+    }
+
+  if (op == PKG_OP_DELETE)
+    {
+      char *dlname, *check;
+      int handled;
+
+      dlname = join_words (list->next);
+      handled = 0;
+      check = pkg_download_check_cmd (dlname);
+      if (check)
+	{
+	  if (run_command (check) == EXECUTION_SUCCESS)
+	    {
+	      char *rm;
+
+	      rm = pkg_download_remove_cmd (dlname);
+	      if (rm)
+		{
+		  const char *canon;
+
+		  canon = pkg_download_match (dlname);
+		  printf ("  software:        %s\n", canon ? canon : dlname);
+		  printf ("  status:          installed\n");
+		  handled = 1;
+		  free (check);
+		  free (dlname);
+
+		  if (dry_run)
+		    {
+		      printf ("\n  command: %s\n  (dry run: nothing was "
+			      "executed)\n", rm);
+		      free (rm);
+		      return (EXECUTION_SUCCESS);
+		    }
+		  if (assume_yes == 0 && confirm (rm) == 0)
+		    {
+		      printf ("  cancelled.\n");
+		      free (rm);
+		      return (EXECUTION_FAILURE);
+		    }
+		  printf ("\n");
+		  fflush (stdout);
+		  r = run_command (rm);
+		  free (rm);
+		  return r;
+		}
+	    }
+	  free (check);
+	}
+      if (handled == 0)
+	free (dlname);
+    }
+
+  backend = pkg_detect_backend ();
+  if (backend == PKG_NONE)
+    {
+      builtin_error (_("no supported package manager found on this system "
+		       "(looked for apt-get, dnf, pacman, zypper, yum, apk)"));
+      return (EXECUTION_FAILURE);
+    }
+
+  name = join_words (list->next);
+  pkg = pkg_resolve_name (name, backend);
+  if (pkg == 0)
+    {
+      builtin_error (_("%s: not available for %s on this system"),
+		     name, pkg_backend_name (backend));
+      free (name);
+      return (EXECUTION_FAILURE);
+    }
+
+  /* What the assistant worked out, before anything is run. */
+  printf ("  software:        %s\n", name);
+  printf ("  package:         %s\n", pkg);
+  printf ("  distribution:    %s\n", pkg_distro_id ());
+  printf ("  package manager: %s\n", pkg_backend_name (backend));
+
+  if (op == PKG_OP_INFO)
+    {
+      char *dcheck;
+      int from_download;
+
+      /* Software installed by "download" is usually a snap, which apt
+	 and dnf cannot see: asking only the package manager reported
+	 "not installed" for software that is plainly running. */
+      from_download = 0;
+      dcheck = pkg_download_check_cmd (name);
+      if (dcheck)
+	{
+	  from_download = run_command (dcheck) == EXECUTION_SUCCESS;
+	  free (dcheck);
+	}
+
+      if (from_download)
+	{
+	  const char *src;
+
+	  src = pkg_download_source (name);
+	  printf ("  installed from:  %s\n", src ? src : "download");
+	  printf ("  status:          installed\n");
+	  cmd = pkg_download_info_cmd (name);
+	  if (cmd == 0)
+	    cmd = pkg_cmd_info (backend, pkg);
+	}
+      else
+	{
+	  printf ("  status:          %s\n",
+		  package_installed_p (backend, pkg) ? "installed"
+						     : "not installed");
+	  cmd = pkg_cmd_info (backend, pkg);
+	}
+      if (cmd == 0)
+	{
+	  builtin_error (_("no info command for %s"),
+			 pkg_backend_name (backend));
+	  free (name);
+	  free (pkg);
+	  return (EXECUTION_FAILURE);
+	}
+      printf ("\n");
+      fflush (stdout);
+      r = run_command (cmd);		/* prints versions, repo, description */
+      free (cmd);
+      free (name);
+      free (pkg);
+      return r;
+    }
+
+  /* One query, reused below: asking the package manager three times
+     is slow and can disagree with itself. */
+  installed = package_installed_p (backend, pkg);
+  if (installed == 0)
+    {
+      /* A snap counts as installed too, even though apt cannot see
+	 it: "install steam" must not offer to install it again. */
+      char *dcheck;
+
+      dcheck = pkg_download_check_cmd (name);
+      if (dcheck)
+	{
+	  installed = run_command (dcheck) == EXECUTION_SUCCESS;
+	  free (dcheck);
+	}
+    }
+  printf ("  status:          %s\n",
+	  installed ? "installed" : "not installed");
+
+  /* Already on the system: say so and stop.  Nothing is downloaded
+     and nothing is executed - upgrading is what "update" is for. */
+  if (op == PKG_OP_INSTALL && installed)
+    {
+      printf ("\n  %s is already installed on this system.\n", name);
+      printf ("  Nothing to download.  Use \"update %s\" to upgrade it "
+	      "to the newest available version.\n", name);
+      free (name);
+      free (pkg);
+      return (EXECUTION_SUCCESS);
+    }
+
+  /* update and delete only make sense for something already there. */
+  if ((op == PKG_OP_UPDATE || op == PKG_OP_DELETE) && installed == 0)
+    {
+      builtin_error (op == PKG_OP_UPDATE
+		     ? _("%s is not installed; use \"install %s\" first")
+		     : _("%s is not installed; nothing to delete"),
+		     pkg, pkg);
+      free (name);
+      free (pkg);
+      return (EXECUTION_FAILURE);
+    }
+
+  switch (op)
+    {
+    case PKG_OP_INSTALL:
+      cmd = pkg_cmd_install (backend, pkg);
+      /* Not carried by the configured repositories?  Some software
+	 lives in its vendor's own repository (Chrome, VS Code, Docker
+	 CE, Brave).  Offer to add it as part of the same, single
+	 confirmation rather than failing with "unable to locate". */
+      if (cmd && package_available_p (backend, pkg) == 0)
+	{
+	  char *setup;
+
+	  /* The curated database holds the vendor's own documented
+	     way of installing this software (a snap, or a package
+	     downloaded straight from the vendor).  Prefer it: it
+	     needs no third-party repository added to the system. */
+	  {
+	    char *dl;
+
+	    dl = pkg_download_joined_cmd (name);
+	    if (dl)
+	      {
+		printf ("\n  %s is not in this system's repositories; "
+			"using the official\n  installation method for it "
+			"instead.\n", pkg);
+		free (cmd);
+		cmd = dl;
+		break;
+	      }
+	  }
+
+	  setup = pkg_repo_setup_cmd (backend, name);
+	  if (setup)
+	    {
+	      char *both;
+	      size_t n;
+
+	      repo_vendor = pkg_repo_vendor (name);
+	      n = strlen (setup) + strlen (cmd) + 8;
+	      both = (char *)xmalloc (n);
+	      snprintf (both, n, "%s && %s", setup, cmd);
+	      free (setup);
+	      free (cmd);
+	      cmd = both;
+	    }
+	  else
+	    {
+	      printf ("\n  %s is not in the repositories configured on "
+		      "this system,\n  and no repository recipe for it is "
+		      "known.\n", pkg);
+	      printf ("  Check the vendor's Linux download page, or try "
+		      "\"pkg info %s\".\n", pkg);
+	      free (cmd);
+	      free (name);
+	      free (pkg);
+	      return (EXECUTION_FAILURE);
+	    }
+	}
+      break;
+    case PKG_OP_UPDATE:
+      cmd = pkg_cmd_update (backend, pkg);
+      break;
+    default:
+      cmd = pkg_cmd_remove (backend, pkg);
+      break;
+    }
+
+  /* Adding someone else's repository is a bigger decision than
+     installing a package: it lets that vendor ship signed packages to
+     this machine from now on.  Say so plainly before asking, while
+     the names are still around to print. */
+  if (repo_vendor)
+    printf ("\n  note: %s is not in this system's repositories, so the "
+	    "command below\n  first adds the official %s repository and "
+	    "signing key.\n", pkg, repo_vendor);
+
+  free (name);
+  free (pkg);
+
+  if (cmd == 0)
+    {
+      builtin_error (_("no command available for %s"),
+		     pkg_backend_name (backend));
+      return (EXECUTION_FAILURE);
+    }
+
+  if (dry_run)
+    {
+      printf ("\n  command: %s\n  (dry run: nothing was executed)\n", cmd);
+      free (cmd);
+      return (EXECUTION_SUCCESS);
+    }
+
+  /* Nothing that changes the system runs without an explicit yes. */
+  if (assume_yes == 0 && confirm (cmd) == 0)
+    {
+      printf ("  cancelled.\n");
+      free (cmd);
+      return (EXECUTION_FAILURE);
+    }
+
+  printf ("\n");
+  fflush (stdout);
+  r = run_command (cmd);
+  free (cmd);
+  return r;
+}

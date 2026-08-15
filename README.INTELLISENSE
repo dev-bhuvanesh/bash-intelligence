@@ -1,0 +1,183 @@
+Bash IntelliSense -- native command suggestion popup for GNU Bash 5.3
+=====================================================================
+
+This tree adds a VS-Code-style, real-time suggestion popup to Bash's
+interactive line editor.  It is implemented entirely in C inside the
+bash/readline source tree: no plugins, no scripts, no curses, no
+external processes, no new dependencies.
+
+What it does
+------------
+* While you type the first word of a command, a bordered popup appears
+  under the cursor listing matching executables from $PATH, shell
+  builtins and reserved words -- updated after every keystroke, no TAB
+  required:
+
+      $ gi
+      ┌─────────────────────┐
+      │ ⚙️ git              │
+      │ ⚙️ gio              │
+      │ ⚙️ git-shell        │
+      └─────────────────────┘
+
+* Lines from your command history that start with what you have typed
+  appear at the top of the popup (most recent first, duplicates
+  collapsed), marked with a clock icon.  Accepting one replaces the
+  whole edit line with that command, ready to run with Enter.  The
+  history scan is bounded (last 2000 entries, in memory only), so it
+  costs microseconds regardless of HISTSIZE.
+
+* File arguments: after file-consuming commands (vim, nano, cat,
+  less, cp, mv, rm, code, python, tar and friends) the popup lists
+  the directory's contents - subdirectories first, then files
+  classified by type with per-type labels and colors (python,
+  javascript, image, audio, archive, makefile, ...).  Nested and ~
+  paths work like cd; accepting a directory appends '/' and drills
+  in.  Classification lives in lib/readline/fileicons.c (extension
+  table plus Makefile/Dockerfile special cases).
+
+* A built-in cheat sheet: after a common command's name (ls, rm, cp,
+  grep, tar, git, apt, systemctl and two dozen more), the popup
+  offers its most-used flags and subcommands, marked with a book
+  icon.  Typing '-' after a command the table does not know offers
+  the universal options (--help, --version, -r, -v, ...).  The table
+  is static C data compiled into the shell (lib/readline/cheats.c) -
+  extend it by adding a line to the table and rebuilding.
+
+* After "cd " the popup lists directories only.  ".." is always first,
+  hidden directories sort last, files never appear.  Relative paths,
+  absolute paths, nested paths and ~ expansion are supported, and the
+  list filters as you type ("cd Do" -> Documents, Downloads).
+
+* Icons (Unicode locale): ⚙️ command, 📁 directory, ⬅️ parent,
+  🏠 home, 🔗 symlink, 🌿 git repository, 💽 mount point, 🔌 removable
+  media, 🕘 history line, 📖 cheat-sheet hint.  Non-UTF-8 locales automatically fall back to an ASCII box
+  with [CMD], [DIR], [..], [HOM], [LNK], [GIT], [MNT], [USB], [HIS], [TIP].
+
+Icon modes
+----------
+BASH_INTELLISENSE_ICONS selects the glyph set for both the popup and
+the lsi builtin: the default is emoji (renders on any modern
+terminal); "nerd" switches to Nerd Font private-use glyphs - true
+per-language logos like the ones in editors; "fa" uses Font Awesome
+pictograms only, the flat monochrome style of the Font Awesome
+gallery.  Both non-default modes and requires a patched
+Nerd Font (e.g. JetBrainsMono Nerd Font) to be installed and selected
+in the terminal, or the icons show as empty boxes.
+
+The lsi builtin
+---------------
+A new builtin, lsi, lists a directory the way the popup renders it:
+per-type icon, per-type color, '/' after directories, '*' after
+executables.  Supports -a (hidden), -l (long format) and -1 (one per
+line); grid layout otherwise.  Icons are drawn in a
+single color (a clear blue by default; BASH_INTELLISENSE_ICON_COLOR
+sets any 256-color index, or "type" to color each icon by its file
+type) and file names stay in the terminal's
+normal text color.  Icons and colors are emitted only when stdout is
+a terminal, so pipes and scripts get plain names.  The real
+/bin/ls is untouched; to make it your everyday listing:
+
+    alias ls=lsi
+
+Themes
+------
+The default look in UTF-8 terminals is a flat, zsh-style menu: shaded
+rows, directory names with a trailing '/', and a dim italic type
+label (directory, command, history, hint, ...) right-aligned on each
+row.  Only directory-like entries carry an icon; when a popup has no
+directories the icon column is omitted entirely.  The lsi builtin
+keeps its full per-type icon set.  Set BASH_INTELLISENSE_THEME=box for the classic bordered box
+with icons; non-UTF-8 locales always use the ASCII box.
+
+Keyboard controls (only while a popup is visible)
+-------------------------------------------------
+  Up / Down     move the highlight (falls back to history when no popup)
+  TAB           accept the highlighted suggestion
+  Right arrow   accept the highlighted suggestion
+  Enter         if you moved the highlight: first Enter inserts the
+                suggestion into the line, a second Enter runs it;
+                otherwise Enter executes the line as usual
+  ESC ESC       close the popup for the current input
+
+Every key behaves exactly as stock readline when no popup is shown.
+
+Turning it off
+--------------
+  BASH_INTELLISENSE=0 bash        # or =no / =off
+
+The feature also disables itself automatically when stdin/stdout are
+not a terminal, when TERM is unset/dumb/emacs, or when the terminal
+does not answer cursor-position queries -- so scripts, pipes, `bash -c`
+and non-interactive shells are byte-for-byte unchanged.
+
+Architecture
+------------
+New modules under lib/readline/ (isolated from existing code):
+
+  suggestion.c/.h  engine + readline glue.  Hooks rl_redisplay_function
+                   so the popup is recomputed after readline repaints
+                   the line; installs key bindings that fall through to
+                   the stock commands when no popup is visible.
+  matcher.c/.h     trie over every executable in $PATH plus registered
+                   builtins/keywords.  Built lazily on first use,
+                   rebuilt only when the value of $PATH changes.
+                   Slab-allocated nodes; sibling lists keep memory at
+                   ~1.1 MiB for 50,000 commands.
+  cache.c/.h       (1) mtime-validated directory cache (16 slots, LRU
+                   replacement) holding subdirectory listings with
+                   hidden/symlink/git/mount flags precomputed;
+                   (2) generation-checked LRU cache of complete query
+                   results (32 slots).
+  histmatch.c/.h   history source: bounded backward scan of the
+                   in-memory history list for lines matching the
+                   typed prefix, most recent first, deduplicated.
+  ranking.c/.h     per-session frequency/recency table (FNV-1a hash,
+                   open addressing) and the ranking comparator:
+                   exact prefix > frequency > recency > alphabetical.
+  popup.c/.h       renderer.  Plain VT100/ECMA-48 sequences on the rows
+                   below the edit line, emitted as a single write(2) per
+                   frame from a reused buffer.  Cursor position comes
+                   from a DSR (ESC[6n) round trip; unresponsive
+                   terminals disable the popup for the session.
+
+Integration points (small, guarded):
+  bashline.c            initialize_readline() calls sugg_initialize()
+                        and registers builtins + reserved words.
+  lib/readline/Makefile.in, Makefile.in
+                        build the five new objects into libreadline.
+
+Command execution, the parser grammar and shell semantics are not
+touched.
+
+Performance (measured, see tests/intellisense/)
+-----------------------------------------------
+  one-time trie build, 50,000 executables   ~130 ms (first keystroke)
+  steady-state lookup per keystroke         ~4 µs   (target: <1 ms)
+  directory-cache hit                       ~1 µs   (one stat(2))
+  LRU result-cache hit                      ~40 ns
+  trie memory for 50,000 names              ~1.1 MiB, 577 mallocs
+  valgrind                                  0 errors, 0 leaks
+
+Typing a command never scans $PATH; typing a cd argument never re-reads
+an unchanged directory.
+
+Build
+-----
+  ./configure
+  make
+  sudo make install
+
+No additional libraries are required beyond what bash already uses.
+
+Tests
+-----
+  sh tests/intellisense/run.sh        # from the top of the build tree
+
+  * unit_bench.c        22 unit tests + benchmarks for the matcher,
+                        directory cache, LRU cache and ranking modules
+  * integration_pty.py  20 end-to-end tests driving the built bash on a
+                        pseudo-terminal: popup contents, filtering,
+                        ".."-first ordering, arrow keys, accept
+                        semantics, ESC-close, TERM=dumb and
+                        BASH_INTELLISENSE=0 opt-outs, ASCII fallback
