@@ -190,7 +190,7 @@ cd tests && sh run-all          # must exit 0 with zero diffs
 ./bash --norc -i                      # never chsh, never touch /bin/bash
 ./bash -c 'echo $((6*7))'             # must be 42 and nothing else
 BASH_INTELLISENSE=0 ./bash -i         # kill switch
-./bash -ic 'type pkg; type lsi'       # both "shell builtin"
+./bash -ic 'type pkg; type -a ls'     # pkg is builtin; ls remains external
 ```
 
 ### Writing tests here
@@ -238,7 +238,7 @@ key press
 | `fuzzy.c/.h` | 372+48 | optimal string alignment (Levenshtein + transposition), fallback tier only |
 | `cache.c/.h` | 354+57 | mtime-validated directory cache + generation-checked result LRU |
 | `ranking.c/.h` | 330+59 | per-session frequency/recency, RAM only |
-| `fileicons.c/.h` | 196+32 | extension/filename → icon class; drives `lsi` |
+| `fileicons.c/.h` | 196+32 | extension/filename → icon class for file suggestions |
 | `histmatch.c/.h` | 64+41 | promoted lines, read out of `ranking.c` — **not** the shell's history list |
 
 ### 5.2 UNWIRED — built, tested, not connected
@@ -326,10 +326,10 @@ Four upstream tracked files differ from vanilla:
 
 | File | What was added |
 |---|---|
-| [bashline.c](../bashline.c) | `sugg_initialize()` ([:650](../bashline.c#L650)), matcher seeding ([:663-665](../bashline.c#L663-L665)), `ls`=`lsi` alias ([:678-680](../bashline.c#L678-L680)), `pkg` aliases ([:691-706](../bashline.c#L691-L706)). **The only touch point in the shell core.** |
+| [bashline.c](../bashline.c) | `sugg_initialize()` ([:650](../bashline.c#L650)), matcher seeding ([:663-665](../bashline.c#L663-L665)), and `pkg` aliases ([:678-693](../bashline.c#L678-L693)). **The only touch point in the shell core.** |
 | [lib/readline/Makefile.in](../lib/readline/Makefile.in) | `SUGGOBJ` ([:110-111](../lib/readline/Makefile.in#L110-L111)) — 20 objects — and dependency rules |
 | [Makefile.in](../Makefile.in) | `pkgmgr.c`/`.o`, readline source/object lists |
-| [builtins/Makefile.in](../builtins/Makefile.in) | `pkg.def` and `lsi.def` wiring |
+| [builtins/Makefile.in](../builtins/Makefile.in) | `pkg.def` wiring |
 
 The parser, command execution and shell semantics are untouched.
 
@@ -340,11 +340,8 @@ The parser, command execution and shell semantics are untouched.
 | `BASH_INTELLISENSE` | [suggestion.c:1605](../lib/readline/suggestion.c#L1605) | `0`/`no`/`off` disables the popup |
 | `BASH_INTELLISENSE_DEBOUNCE_MS` | [suggestion.c:896](../lib/readline/suggestion.c#L896) | settle interval; default 50, 0 off, max 1000 |
 | `BASH_INTELLISENSE_FUZZY` | [fuzzy.c:285](../lib/readline/fuzzy.c#L285) | `0` disables typo matching |
-| `BASH_INTELLISENSE_ICONS` | [popup.c:603](../lib/readline/popup.c#L603) | `nerd` (default) / `emoji` / `fa` — **affects `lsi` only** |
-| `BASH_INTELLISENSE_THEME` | [popup.c:651](../lib/readline/popup.c#L651) | `box` / `flat`; default flat in UTF-8 |
-| `BASH_INTELLISENSE_ICON_COLOR` | [builtins/lsi.def:107](../builtins/lsi.def#L107) | 256-colour index, or `type` |
-| `BASH_INTELLISENSE_LS` | [bashline.c:678](../bashline.c#L678) | `0` suppresses the `ls`=`lsi` alias |
-| `BASH_PKG_ALIASES` | [bashline.c:691](../bashline.c#L691) | `0` suppresses the `pkg` aliases |
+| `BASH_INTELLISENSE_THEME` | [popup.c:642](../lib/readline/popup.c#L642) | `box` / `flat`; default flat in UTF-8 |
+| `BASH_PKG_ALIASES` | [bashline.c:676](../bashline.c#L676) | `0` suppresses the `pkg` aliases |
 
 Read through `sh_get_env_value()` in readline files, `get_string_value()` in
 shell files.
@@ -355,7 +352,7 @@ shell files.
 |---|---|
 | [pkgmgr.c](../pkgmgr.c) (1230 lines) | backend: manager detection, name resolution, command builders, vendor recipes. **Executes nothing** — every function returns a string |
 | [builtins/pkg.def](../builtins/pkg.def) (683 lines) | the builtin: argument parsing (`-y`, `-n`), the confirmation gate, dispatch. The **only** place a command runs, via `parse_and_execute()` |
-| [builtins/lsi.def](../builtins/lsi.def) (345 lines) | icon/colour-aware `ls`; escapes only when `isatty(1)` |
+| external `ls` | system GNU Coreutils command selected through `PATH`; IntelliSense only suggests it and its curated flags |
 
 Backends: `PKG_APT`, `PKG_DNF`, `PKG_YUM`, `PKG_PACMAN`, `PKG_ZYPPER`,
 `PKG_APK` ([pkgmgr.h:29-34](../pkgmgr.h#L29-L34)).
@@ -465,7 +462,7 @@ Recorded so nobody rediscovers them.
 - [ ] `cd tests && sh run-all` — exit 0, zero diffs.
 - [ ] `./bash -c 'echo $((6*7))'` → `42`, nothing else.
 - [ ] `BASH_INTELLISENSE=0 ./bash -i` still works.
-- [ ] `./bash -ic 'type pkg; type lsi'` → both "shell builtin".
+- [ ] `./bash -ic 'type pkg; type -a ls'` → `pkg` is a builtin and `ls` is external.
 - [ ] All [invariants](#2-hard-invariants) hold.
 - [ ] Anything on the keystroke path is **measured** before and after.
 - [ ] No debugging instrumentation left; rebuilt clean after removing it.

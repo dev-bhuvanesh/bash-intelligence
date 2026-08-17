@@ -120,7 +120,6 @@ static const cmd_desc_ent_t cmd_descs[] =
   { "ls",	"List files" },
   { "lsblk",	"List disks" },
   { "lscpu",	"Show CPU info" },
-  { "lsi",	"List with icons" },
   { "lsof", "List open files" },
   { "lsusb", "List USB devices" },
   { "man",	"Show manual" },
@@ -2444,6 +2443,7 @@ sugg_cmd_is_noise (const char *name)
   return 0;
 }
 
+
 /* ------------------------------------------------------------------ */
 /*	  Tool-family fallback, for names whatis does not know      */
 /* ------------------------------------------------------------------ */
@@ -2949,4 +2949,3 @@ sugg_universal_flag_description (const char *flag)
       return d[i].desc;
   return 0;
 }
-

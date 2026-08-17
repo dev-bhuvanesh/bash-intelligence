@@ -171,8 +171,6 @@ extern int shopt_builtin (WORD_LIST *);
 extern char * const shopt_doc[];
 extern int pkg_builtin (WORD_LIST *);
 extern char * const pkg_doc[];
-extern int lsi_builtin (WORD_LIST *);
-extern char * const lsi_doc[];
 extern int printf_builtin (WORD_LIST *);
 extern char * const printf_doc[];
 #if defined (PROGRAMMABLE_COMPLETION)

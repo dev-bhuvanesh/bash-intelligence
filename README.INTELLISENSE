@@ -49,8 +49,8 @@ What it does
   directory's contents - subdirectories first, then files.  Nested and
   ~ paths work like cd; accepting a directory appends '/' and drills
   in.  File-type classification lives in lib/readline/fileicons.c
-  (extension table plus Makefile/Dockerfile special cases) and is what
-  the lsi builtin renders.
+  (extension table plus Makefile/Dockerfile special cases) and is used
+  by the file suggestion provider.
 
 * A built-in cheat sheet: after a common command's name (ls, rm, cp,
   grep, tar, git, apt, systemctl and many more), the menu offers its
@@ -87,41 +87,19 @@ directories marked with a trailing '/'.
 
 The menu itself draws no icons.  Earlier versions did; they were
 removed so that every suggestion type starts its name in the same
-column.  The per-type icon set is still there and is what the lsi
-builtin renders.
+column.
 
 Set BASH_INTELLISENSE_THEME=box for the classic bordered box, or
 =flat to force the flat menu.  Non-UTF-8 locales always get the ASCII
 box.
 
 
-Icon modes (lsi only)
----------------------
-BASH_INTELLISENSE_ICONS selects the glyph set used by the lsi builtin.
-The default is "nerd": per-type Nerd Font glyphs, the true per-language
-logos editors use.  "emoji" switches to plain emoji, which render on
-any modern terminal and need no special font.  "fa" uses Font Awesome
-pictograms only, the flat monochrome style.  Both "nerd" and "fa"
-require a patched Nerd Font (e.g. JetBrainsMono Nerd Font) installed
-and selected in the terminal, or the glyphs show as empty boxes.
-
-
-The lsi builtin
----------------
-A new builtin, lsi, lists a directory with per-type icons and colors,
-'/' after directories and '*' after executables.  Supports -a
-(hidden), -l (long format) and -1 (one per line); grid layout
-otherwise.  Icons are drawn in a single color (a clear blue by
-default; BASH_INTELLISENSE_ICON_COLOR takes any 256-color index, or
-"type" to color each icon by its file type) and file names keep the
-terminal's normal text color.  Icons and colors are emitted only when
-stdout is a terminal, so pipes and scripts get plain names.  The real
-/bin/ls is untouched; to make it your everyday listing:
-
-    alias ls=lsi
-
-An alias to that effect is predefined for interactive shells;
-BASH_INTELLISENSE_LS=0 suppresses it.
+External commands
+-----------------
+This project does not implement `ls`.  The command remains the system
+GNU Coreutils program selected through PATH in both interactive and
+non-interactive shells.  IntelliSense suggests `ls` and its curated
+flags, but does not alter the command's execution or output.
 
 
 Keyboard controls (only while a menu is visible)
@@ -146,9 +124,6 @@ Environment variables
   BASH_INTELLISENSE_DEBOUNCE_MS  settle interval, default 50, 0 off
   BASH_INTELLISENSE_FUZZY=0      disable typo-tolerant matching
   BASH_INTELLISENSE_THEME        box | flat  (default: flat in UTF-8)
-  BASH_INTELLISENSE_ICONS        nerd | emoji | fa   (lsi only)
-  BASH_INTELLISENSE_ICON_COLOR   256-color index, or "type"  (lsi)
-  BASH_INTELLISENSE_LS=0         do not predefine the ls=lsi alias
   BASH_PKG_ALIASES=0             do not predefine the pkg aliases
 
 
@@ -196,7 +171,7 @@ keystroke.  All are under lib/readline/, isolated from existing code:
                    table, and per-command flag/subcommand tables.
                    Static tables only - nothing is looked up at run
                    time and no process is ever spawned.
-  fileicons.c/.h   extension/filename -> file-type class.  Drives lsi.
+  fileicons.c/.h   extension/filename -> file-type class for file suggestions.
   popup.c/.h       renderer.  Plain VT100/ECMA-48 sequences on the rows
                    below the edit line, emitted as a single write(2) per
                    frame from a reused buffer.  Cursor position comes
@@ -207,7 +182,7 @@ keystroke.  All are under lib/readline/, isolated from existing code:
 Integration points (small, guarded):
   bashline.c            initialize_readline() calls sugg_initialize(),
                         registers builtins and reserved words with the
-                        matcher, and predefines the ls=lsi and pkg
+                        matcher, and predefines the pkg
                         aliases.  This is the only touch point in the
                         shell core.
   lib/readline/Makefile.in, Makefile.in

@@ -54,7 +54,7 @@ c6cf73a Added the efficiency madules
 ```
 
 `005ba84` already contained the whole Phase-0 feature (popup engine,
-matcher, cache, ranking, descriptions, `pkg`/`lsi`). Everything from
+matcher, cache, ranking, descriptions, and `pkg`). Everything from
 `7ec2c1c` onward was added in sessions with me.
 
 **S2. The tree IS configured and built.** *(verified 2026-08-16)*
@@ -96,7 +96,7 @@ binary.)*
 | `fuzzy` | 372+48 | typo-tolerant fallback |
 | `cache` | 354+57 | directory cache + result LRU |
 | `ranking` | 330+59 | frequency/recency, RAM only |
-| `fileicons` | 196+32 | extension → type class (drives `lsi`) |
+| `fileicons` | 196+32 | extension → type class for file suggestions |
 | `histmatch` | 64+41 | promoted lines, read out of `ranking` |
 
 Symbols `suggestion.o`/`popup.o` actually import: `sugg_matcher_*`,
@@ -138,7 +138,7 @@ are internally connected; they are just not connected to the shell.
 * `SUGG_HIST_SCAN` — a constant referenced only by a stale comment.
 * The empty `lib/readline/intellisense/` directory.
 * Popup icons — `popup.c:1138` pins `iconw = 0`. The icon tables remain
-  and drive `lsi`.
+  part of the renderer, but no command-listing builtin uses them.
 
 ---
 

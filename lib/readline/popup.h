@@ -46,13 +46,4 @@ extern int sugg_popup_visible (void);
 /* Non-zero if the popup renderer is usable on this terminal. */
 extern int sugg_popup_usable (void);
 
-/* Small display helpers exported for the lsi builtin: the glyph and
-   256-color for an icon class, the wcwidth-based display width of a
-   string, and whether the locale is UTF-8. */
-extern const char *sugg_icon_glyph (int icon, int unicode);
-extern int sugg_icon_color (int icon);
-extern int sugg_display_width (const char *s);
-extern int sugg_utf8_locale (void);
-extern int sugg_icon_field (int unicode);
-
 #endif /* _SUGG_POPUP_H_ */

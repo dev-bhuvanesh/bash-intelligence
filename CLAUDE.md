@@ -24,8 +24,7 @@ later sessions.
 2. **`pkg` builtin** — a cross-distro software-management assistant
    (`pkg install|update|delete|info|download <name>`) that detects the
    system package manager and resolves everyday names ("google chrome")
-   to real package names. A companion **`lsi`** builtin is an
-   icon/colour-aware `ls`.
+   to real package names.
 
 The overriding design constraint: **non-interactive Bash must stay
 byte-for-byte compatible with upstream.** Both features are inert in
@@ -95,10 +94,10 @@ Everything else lives in new files under `lib/readline/`, plus
 
 | File | What was added |
 |---|---|
-| `bashline.c` | `#include <readline/suggestion.h>`; a ~66-line block in `initialize_readline()`: `sugg_initialize()`, matcher seeding, `ls=lsi` alias, `pkg` aliases |
+| `bashline.c` | `#include <readline/suggestion.h>`; a block in `initialize_readline()`: `sugg_initialize()`, matcher seeding, and `pkg` aliases |
 | `lib/readline/Makefile.in` | New sources/headers/objects (`SUGGOBJ`) and their dependency rules |
 | `Makefile.in` | `pkgmgr.c`/`pkgmgr.o`; readline source/object lists |
-| `builtins/Makefile.in` | `pkg.def` and `lsi.def` wiring |
+| `builtins/Makefile.in` | `pkg.def` wiring |
 
 ### IntelliSense modules — ACTIVE (in the live keystroke path)
 
@@ -115,7 +114,7 @@ All new, all flat in `lib/readline/`.  These nine are the ones
 | `ranking.c/.h` | Per-session frequency/recency tables (RAM only). Comparator: exact prefix → frequency → recency → global popularity → alphabetical. |
 | `popup.c/.h` | Renderer. Plain VT100/ECMA-48 escapes, one `write(2)` per frame, cursor position via a DSR (`ESC[6n`) round trip. Contains the layout calculator (`compute_flat_layout`) kept separate from row rendering. |
 | `descriptions.c/.h` | The large data file (2504 table rows): curated command descriptions, 61 tool-family fallback patterns, a global popularity tier table, and per-command flag/subcommand tables with descriptions. |
-| `fileicons.c/.h` | Extension/filename → icon class. Used by `lsi` (and by file-mode classification). |
+| `fileicons.c/.h` | Extension/filename → icon class. Used by file-mode classification. |
 | `fuzzy.c/.h` | Typo-tolerant matching: optimal string alignment distance (Levenshtein **plus adjacent transposition**) with early cutoff, scored against popularity. |
 
 ### IntelliSense modules — UNWIRED (built, tested, not connected)
@@ -158,7 +157,6 @@ suites.
 |---|---|
 | `pkgmgr.c/.h` | All backend logic: package-manager detection, name resolution, command builders, third-party repo recipes, snap "download database". **Executes nothing** — every function returns a string. |
 | `builtins/pkg.def` | The builtin wrapper: argument parsing (`-y`, `-n`), printing the resolved command, the confirmation prompt, and dispatch. The **only** place a command is run, via `parse_and_execute()`. |
-| `builtins/lsi.def` | Icon/colour-aware `ls`. Emits escapes only when `isatty(1)`. |
 
 ### Documentation and tests
 
@@ -208,8 +206,7 @@ suites.
 * **Ranking** — exact prefix, then session frequency, then recency, then
   a curated global popularity tier, then alphabetical.
 * **Plain-text popup** — the popup draws **no icons**; directories are
-  marked by a trailing `/` and a text label. `lsi` keeps the full icon
-  set.
+  marked by a trailing `/` and a text label.
 * **Scrolling with a scrollbar** — at most `SUGG_POPUP_VISIBLE` (8) rows
   are shown; a one-column gutter at the right edge carries a thumb sized
   and positioned from the total match count, and the highlighted row is
@@ -218,7 +215,9 @@ suites.
 * **`pkg` builtin** — install/update/delete/info/download with
   distro detection, name resolution, vendor recipes, snap awareness, and
   a confirmation gate.
-* **`lsi` builtin** — icon and colour aware listing, plain when piped.
+* **External `ls`** — directory listing remains the system GNU Coreutils
+  command selected through PATH; IntelliSense only suggests it and its
+  curated flags.
 
 ### Environment variables
 
@@ -227,10 +226,7 @@ suites.
 | `BASH_INTELLISENSE` | `suggestion.c` | `0`/`no`/`off` disables the popup entirely |
 | `BASH_INTELLISENSE_DEBOUNCE_MS` | `suggestion.c` | Settle interval, default 50, `0` disables, max 1000 |
 | `BASH_INTELLISENSE_FUZZY` | `fuzzy.c` | `0` disables typo matching |
-| `BASH_INTELLISENSE_ICONS` | `popup.c` | `nerd` (default) / `emoji` / `fa` — affects `lsi` only, the popup is plain text |
 | `BASH_INTELLISENSE_THEME` | `popup.c` | `box` for the bordered popup; default is the flat menu |
-| `BASH_INTELLISENSE_ICON_COLOR` | `builtins/lsi.def` | 256-colour index, or `type` |
-| `BASH_INTELLISENSE_LS` | `bashline.c` | `0` suppresses the `ls=lsi` alias |
 | `BASH_PKG_ALIASES` | `bashline.c` | `0` suppresses the `install`/`update`/... aliases |
 
 ---
@@ -360,7 +356,7 @@ cd tests && sh arith.tests       # one area
 ./bash --norc -i                 # never chsh, never touch /bin/bash
 ./bash -c 'echo $((6*7))'        # non-interactive must be unaffected
 BASH_INTELLISENSE=0 ./bash -i    # kill switch
-./bash -ic 'type pkg; type lsi'  # both must report "shell builtin"
+./bash -ic 'type pkg; type -a ls' # pkg is builtin; ls remains external
 ```
 
 ### Writing tests for this project

@@ -424,91 +424,7 @@ def main():
           b"widecmd" not in plain(out), out)
     t.close()
 
-    # ---- 19. lsi builtin -------------------------------------------
-    d = "/tmp/is_test/lsi"
-    os.makedirs(d + "/Sub", exist_ok=True)
-    for nm in ("code.py", "img.png", ".dot.txt"):
-        open(d + "/" + nm, "w").write("x")
-    open(d + "/tool.sh", "w").write("#!/bin/sh\n")
-    os.chmod(d + "/tool.sh", 0o755)
-    t = new_shell(env={"HISTFILE": ""})
-    t.buf = b""
-    out = t.send(("cd %s && lsi\r" % d).encode(), settle=0.9)
-    p = plain(out)
-    check("lsi: python icon",
-          "\ue73c".encode() in out or "\U0001F40D".encode() in out, out)
-    check("lsi: folder icon + slash",
-          ("\uf07b".encode() in out or "\U0001F4C1".encode() in out) and
-          b"Sub/" in p, out)
-    check("lsi: executable star", b"tool.sh*" in p, p)
-    check("lsi: hidden excluded by default", b".dot.txt" not in p, p)
-    t.buf = b""
-    out = t.send(b"lsi -a\r", settle=0.8)
-    check("lsi -a: hidden included", b".dot.txt" in plain(out), out)
-    t.buf = b""
-    out = t.send(b"lsi -l\r", settle=0.8)
-    p = plain(out)
-    check("lsi -l: long format",
-          b"-rwx" in p and re.search(rb"\d\d:\d\d", p) is not None, p)
-    t.buf = b""
-    out = t.send(b"lsi > o.txt && cat -v o.txt\r", settle=0.9)
-    p = plain(out)
-    check("lsi piped: plain names, no escapes",
-          b"code.py" in p and b"^[" not in p.split(b"o.txt")[-1], p)
-    t.send(b"lsi", settle=0.5)
-    t.send(b"\x1b\x1b", settle=0.4)         # close popup so Enter executes
-    t.buf = b""
-    out = t.send(b"\r", settle=0.8)
-    check("lsi: icons coloured per type by default",
-          b"\x1b[38;5;71m" in out or b"\x1b[38;5;117m" in out, out)
-    check("lsi: names in default text color",
-          re.search(rb"\x1b\[0m +code\.py", out) is not None, out)
-    t.close()
-    t = new_shell(env={"HISTFILE": "",
-                       "BASH_INTELLISENSE_ICON_COLOR": "99"})
-    t.buf = b""
-    out = t.send(("cd %s && lsi\r" % d).encode(), settle=0.9)
-    check("lsi: icon color override honored",
-          b"\x1b[38;5;99m" in out, out)
-    t.close()
-    t = new_shell(env={"HISTFILE": "",
-                       "BASH_INTELLISENSE_ICON_COLOR": "type"})
-    t.buf = b""
-    out = t.send(("cd %s && lsi\r" % d).encode(), settle=0.9)
-    check("lsi: per-type icon colors when requested",
-          len([c for c in (b"\x1b[38;5;71m", b"\x1b[38;5;176m",
-                           b"\x1b[38;5;110m") if c in out]) >= 2, out)
-    t.close()
-
-    # ---- 20. Nerd Font icon mode -----------------------------------
-    t = new_shell(env={"HISTFILE": "",
-                       "BASH_INTELLISENSE_ICONS": "nerd"})
-    t.buf = b""
-    out = t.send(b"cd /tmp/is_test/lsi && lsi\r", settle=0.9)
-    check("nerd: lsi uses PUA glyphs",
-          "\uf07b".encode() in out and "\ue73c".encode() in out, out)
-    check("nerd: no emoji in lsi", "\U0001F40D".encode() not in out, out)
-    # Icon mode governs `lsi` only - the popup is plain text whatever
-    # BASH_INTELLISENSE_ICONS is set to.
-    out = type_until_popup(t, b"cd ")
-    check("nerd: popup stays plain text", "\uf07b".encode() not in out, out)
-    t.close()
-    t = new_shell(env={"HISTFILE": "",
-                       "BASH_INTELLISENSE_ICONS": "fa"})
-    t.buf = b""
-    out = t.send(b"cd /tmp/is_test/lsi && lsi\r", settle=0.9)
-    check("fa: Font Awesome glyphs only",
-          "\uf07b".encode() in out and "\uf1c9".encode() in out and
-          "\ue73c".encode() not in out, out)
-    t.close()
-    t = new_shell(env={"HISTFILE": ""})
-    t.buf = b""
-    out = t.send(b"cd /tmp/is_test/lsi && lsi\r", settle=0.9)
-    check("default icon mode is nerd",
-          "\ue73c".encode() in out or "\uf07b".encode() in out, out)
-    t.close()
-
-    # ---- 21. no default selection ----------------------------------
+    # ---- 19. no default selection ----------------------------------
     t = new_shell(env={"HISTFILE": ""})
     out = type_until_popup(t, b"ec")         # popup with candidates
     check("popup opens with nothing highlighted",
@@ -525,7 +441,7 @@ def main():
     t.send(b"\x15")
     t.close()
 
-    # ---- 22. promotion after 4+ uses, session-only -----------------
+    # ---- 20. promotion after 4+ uses, session-only -----------------
     hf = "/tmp/is_test/oldhist"
     open(hf, "w").write("echo old_zz_marker\n" * 10)
     # HISTCONTROL=ignoredups on purpose: repeated lines collapse to a
@@ -564,17 +480,7 @@ def main():
           b"test_zz_once" not in plain(out), out)
     t.close()
 
-    # ---- 23. emoji mode still available ----------------------------
-    t = new_shell(env={"HISTFILE": "",
-                       "BASH_INTELLISENSE_ICONS": "emoji"})
-    t.buf = b""
-    out = t.send(("cd %s && lsi\r" % d).encode(), settle=0.9)
-    check("ICONS=emoji restores emoji glyphs",
-          "\U0001F40D".encode() in out and "\uf07b".encode() not in out,
-          out)
-    t.close()
-
-    # ---- 24. history browsing keeps the popup away -----------------
+    # ---- 21. history browsing keeps the popup away -----------------
     # Recalled command is "ls" (curated flags) rather than "echo" (no
     # curated flags): SPC after browsing lands at blen=0 in argument
     # position, which only ever offers something when the command has
@@ -599,7 +505,7 @@ def main():
           b"\x1b[48;5;236m" in out, out)
     t.close()
 
-    # ---- 25. context-aware chaining: COMMAND -> DIRECTORY ----------
+    # ---- 22. context-aware chaining: COMMAND -> DIRECTORY ----------
     # Accepting a command that declares an argument type inserts the
     # command plus one space and hands over to the provider for that
     # type, without executing anything.
@@ -643,7 +549,7 @@ def main():
           b"\x1b[48;5;236m" not in out, out)
     t.close()
 
-    # ---- 26. fuzzy search: recover from typos ----------------------
+    # ---- 23. fuzzy search: recover from typos ----------------------
     for typed, want in ((b"cet", b"cat"), (b"mkdr", b"mkdir"),
                         (b"chmdo", b"chmod"), (b"grpe", b"grep"),
                         (b"pwsd", b"passwd")):
@@ -671,7 +577,7 @@ def main():
           b"chmod" not in plain(out), out)
     t.close()
 
-    # ---- 27. inline preview of the highlighted candidate -----------
+    # ---- 24. inline preview of the highlighted candidate -----------
     # Moving the highlight writes the candidate into the line straight
     # away, so "cd " + Down shows "cd ../", "cd Desktop/", ...
     for nm in ("Desktop", "Documents", "Downloads", "Videos"):
@@ -716,7 +622,7 @@ def main():
           b"/tmp/is_chain/Desktop" in plain(out), out)
     t.close()
 
-    # ---- 28. debounce: coalesce rapid typing -----------------------
+    # ---- 25. debounce: coalesce rapid typing -----------------------
     # Each popup redraw begins with a DSR probe, so counting those
     # counts redraws.  Typing a word one character at a time well
     # inside the settle interval must collapse to a single redraw, and
@@ -799,7 +705,7 @@ def main():
     t.close()
 
 
-    # ---- 29. SIGWINCH: the prompt must not be duplicated -----------
+    # ---- 26. SIGWINCH: the prompt must not be duplicated -----------
     # Installing rl_redisplay_function makes readline take the
     # CUSTOM_REDISPLAY_FUNC branch in rl_resize_terminal, which skips
     # the line clearing _rl_redisplay_after_sigwinch would have done.
@@ -819,7 +725,7 @@ def main():
                         or b"\x1b[K" in out[:idx]), out)
     t.close()
 
-    # ---- 30. bracketed paste must not auto-execute ------------------
+    # ---- 27. bracketed paste must not auto-execute ------------------
     # query_cursor() must push back every byte it consumes that is not
     # part of the DSR reply; swallowing an ESC[200~ introducer used to
     # drop readline out of paste mode so pasted newlines ran.
@@ -839,7 +745,7 @@ def main():
     t.close()
     shutil.rmtree(probe, ignore_errors=True)
 
-    # ---- 31. description typography --------------------------------
+    # ---- 28. description typography --------------------------------
     t = new_shell(env={"HISTFILE": ""})
     out = type_until_popup(t, b"cd")
     rows = [seg for seg in re.split(rb"\x1b\[\d+;\d+H", out)

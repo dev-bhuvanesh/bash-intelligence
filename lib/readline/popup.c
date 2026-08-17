@@ -612,14 +612,7 @@ icon_set (void)
   return ICONS_NERD;
 }
 
-static int
-nerd_icons_p (void)
-{
-  return icon_set () != ICONS_EMOJI;
-}
-
-/* The glyph and fixed field width for ICON under the current icon
-   mode.  Nerd glyphs occupy one cell; emoji two; ASCII tags five. */
+/* Return the glyph for ICON under the current icon mode. */
 static const char *
 glyph_for (int icon, int unicode)
 {
@@ -631,14 +624,6 @@ glyph_for (int icon, int unicode)
     case ICONS_FA:	return icon_fa[icon];
     default:		return icon_utf8[icon];
     }
-}
-
-static int
-icon_field_width (int unicode)
-{
-  if (unicode == 0)
-    return ICON_ASCII_WIDTH;
-  return nerd_icons_p () ? 1 : ICON_UTF8_WIDTH;
 }
 
 /* Theme: flat by default in UTF-8 locales, classic box otherwise;
@@ -1133,8 +1118,8 @@ sugg_popup_draw (sugg_item_t *items, int count, int sel,
      label - but nothing decorative is drawn and, because the icon
      field is zero, no horizontal space is reserved for one either, so
      every suggestion type starts its name in the same column.  The
-     icon tables themselves stay for the `lsi` builtin, which renders
-     through its own path and keeps the full per-type icon set. */
+     icon tables remain part of the renderer even though this layout
+     currently reserves no icon column. */
   iconw = 0;
 
   /* Scrolling window over the candidate list. */
@@ -1282,39 +1267,3 @@ sugg_popup_draw (sugg_item_t *items, int count, int sel,
   last_width = width;
   return 0;
 }
-
-/* Public: display helpers shared with the lsi builtin. */
-const char *
-sugg_icon_glyph (int icon, int unicode)
-{
-  if (icon < 0 || icon >= SUGG_ICON_MAX)
-    icon = SUGG_ICON_FIL;
-  return glyph_for (icon, unicode);
-}
-
-int
-sugg_icon_field (int unicode)
-{
-  return icon_field_width (unicode);
-}
-
-int
-sugg_icon_color (int icon)
-{
-  if (icon < 0 || icon >= SUGG_ICON_MAX)
-    return 0;
-  return (int)flat_name_color[icon];
-}
-
-int
-sugg_display_width (const char *s)
-{
-  return display_width (s);
-}
-
-int
-sugg_utf8_locale (void)
-{
-  return utf8_locale_p ();
-}
-

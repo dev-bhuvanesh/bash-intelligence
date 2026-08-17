@@ -665,21 +665,6 @@ initialize_readline (void)
 	sugg_add_command (rwords[i]);
 
 #if defined (ALIAS)
-      /* Make plain "ls" show the icon listing interactively by
-	 predefining an alias to the lsi builtin.  An alias is the
-	 right mechanism here: alias expansion is off in
-	 non-interactive shells, so scripts and pipes keep using the
-	 real /bin/ls and remain byte-for-byte compatible.  A user
-	 alias or function named ls in a startup file simply replaces
-	 this one, and BASH_INTELLISENSE_LS=0 suppresses it. */
-      {
-	char *lsv;
-
-	lsv = get_string_value ("BASH_INTELLISENSE_LS");
-	if ((lsv == 0 || strcmp (lsv, "0") != 0) && find_alias ("ls") == 0)
-	  add_alias ("ls", "lsi");
-      }
-
       /* The software assistant's everyday spellings.  These are
 	 aliases, not builtins, on purpose: install(1) from coreutils
 	 and info(1) from texinfo keep working in scripts, in pipes

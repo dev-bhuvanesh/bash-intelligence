@@ -228,8 +228,6 @@ struct builtin static_shell_builtins[] = {
      N_("shopt [-pqsu] [-o] [optname ...]"), (char *)NULL },
   { "pkg", pkg_builtin, BUILTIN_ENABLED | STATIC_BUILTIN, pkg_doc,
      N_("pkg install|update|delete|info|download software name..."), (char *)NULL },
-  { "lsi", lsi_builtin, BUILTIN_ENABLED | STATIC_BUILTIN, lsi_doc,
-     N_("lsi [-al1] [dir ...]"), (char *)NULL },
   { "printf", printf_builtin, BUILTIN_ENABLED | STATIC_BUILTIN | ARRAYREF_BUILTIN, printf_doc,
      N_("printf [-v var] format [arguments]"), (char *)NULL },
 #if defined (PROGRAMMABLE_COMPLETION)
@@ -2029,29 +2027,6 @@ N_("Install, update, remove or describe software by its everyday name.\n\
     Exit Status:\n\
     The status of the package manager command, or non-zero on a usage\n\
     error, an unknown package manager, or a declined confirmation."),
-#endif /* HELP_BUILTIN */
-  (char *)NULL
-};
-char * const lsi_doc[] = {
-#if defined (HELP_BUILTIN)
-N_("List directory contents with file-type icons and colors.\n\
-    \n\
-    Like a small ls, but each entry is shown with the IntelliSense\n\
-    file-type icon and color: folders, python, javascript, images,\n\
-    archives, and two dozen more classes.  Directories are suffixed\n\
-    with '/', executables with '*'.\n\
-    \n\
-    Options:\n\
-      -a	include entries whose names begin with a dot\n\
-      -l	long format: permissions, size, modification time\n\
-      -1	one entry per line\n\
-    \n\
-    Icons and colors are emitted only when standard output is a\n\
-    terminal, so pipes and scripts receive plain names.  To use it as\n\
-    your everyday ls:  alias ls=lsi\n\
-    \n\
-    Exit Status:\n\
-    Returns success unless a directory cannot be read."),
 #endif /* HELP_BUILTIN */
   (char *)NULL
 };
