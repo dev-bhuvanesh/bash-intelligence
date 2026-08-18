@@ -66,6 +66,14 @@ What it does
   hidden directories are excluded, files never appear.  Relative,
   absolute and nested paths and ~ expansion are supported, and the
   list filters as you type ("cd Do" -> Documents, Downloads).
+  While this menu is open, Up and Down preview the selected directory
+  in the edit line without changing the shell's working directory.
+  Right arrow enters the selected directory in the popup; Left arrow
+  returns to the previous browsing level.  The browser keeps a stack,
+  quotes names containing shell metacharacters, and re-anchors the menu
+  as the preview path grows or shrinks.  Enter commits the current
+  preview, while Escape dismisses the browser and restores the original
+  text (the existing ESC ESC sequence remains supported).
 
 * Long result sets scroll.  At most eight rows are shown at a time; a
   narrow scrollbar appears at the right edge when there is more, its
@@ -106,13 +114,16 @@ Keyboard controls (only while a menu is visible)
 ------------------------------------------------
   Up / Down     move the highlight, previewing it inline in the edit
                 line (falls back to history when no menu is shown)
-  Right arrow   accept the highlighted suggestion
+  Right arrow   enter a highlighted cd directory; accept other
+                highlighted suggestions
+  Left arrow    return to the previous cd browsing level
   Enter         if you moved the highlight: the first Enter commits
                 the suggestion into the line, a second Enter runs it;
                 otherwise Enter executes the line as usual
   TAB           dismiss the menu and hand over to stock readline
                 completion
-  ESC ESC       close the menu and restore what you had typed
+  ESC            close the menu and restore what you had typed
+  ESC ESC        compatibility sequence for the same dismissal
 
 Every key behaves exactly as stock readline when no menu is shown.
 Ctrl-C, Ctrl-D and Ctrl-L are deliberately not bound at all.
@@ -318,10 +329,11 @@ Tests
   * unit_bench.c        43 unit tests plus benchmarks for the matcher,
                         directory cache, LRU cache, ranking, fuzzy and
                         description modules
-  * integration_pty.py  120 end-to-end tests driving the built bash on
+  * integration_pty.py  118 end-to-end tests driving the built bash on
                         a pseudo-terminal: menu contents, filtering,
                         ".."-first ordering, arrow keys and inline
-                        preview, accept semantics, ESC-close, debounce,
+                        cd browser navigation, path re-anchoring,
+                        accept semantics, ESC-close, debounce,
                         multi-line paste, TERM=dumb and
                         BASH_INTELLISENSE=0 opt-outs, ASCII fallback
 

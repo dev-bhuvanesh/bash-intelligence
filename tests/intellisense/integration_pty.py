@@ -27,6 +27,7 @@ class Term:
     def __init__(self, argv, env=None, cols=100, rows=30):
         self.buf = b""
         self.row = 5           # synthetic cursor position for DSR replies
+        self.dsr_col = 3       # tests may move the reported cursor column
         self.cols = cols
         self.rows = rows
         e = dict(os.environ)
@@ -57,7 +58,7 @@ class Term:
             self.buf += data
             # Answer every cursor-position query in this chunk.
             for _ in range(data.count(DSR)):
-                os.write(self.fd, b"\x1b[%d;3R" % self.row)
+                os.write(self.fd, b"\x1b[%d;%dR" % (self.row, self.dsr_col))
         return self.buf
 
     def send(self, data, settle=0.35):
@@ -577,50 +578,168 @@ def main():
           b"chmod" not in plain(out), out)
     t.close()
 
-    # ---- 24. inline preview of the highlighted candidate -----------
-    # Moving the highlight writes the candidate into the line straight
-    # away, so "cd " + Down shows "cd ../", "cd Desktop/", ...
-    for nm in ("Desktop", "Documents", "Downloads", "Videos"):
-        os.makedirs("/tmp/is_chain/" + nm, exist_ok=True)
+    # ---- 24. interactive cd preview/browser ------------------------
+    browser = "/tmp/is_browser"
+    shutil.rmtree(browser, ignore_errors=True)
+    for nm in ("alpha/one/two", "beta/child", "empty", "locked",
+               "dir with spaces/leaf", "sp&ce/child", ".hidden/inside",
+               "long_" + "x" * 80 + "/leaf"):
+        os.makedirs(os.path.join(browser, nm), exist_ok=True)
+    try:
+        os.symlink("alpha", os.path.join(browser, "alpha-link"))
+    except FileExistsError:
+        pass
+    os.chmod(os.path.join(browser, "locked"), 0)
+
+    def popup_starts(raw):
+        return [int(x) for x in re.findall(rb"\x1b\[6;([0-9]+)H", raw)]
+
+    # Up/Down preview the path and never execute it or change the cwd.
     t = new_shell(env={"HISTFILE": ""})
-    t.send(b"cd /tmp/is_chain\r", settle=0.5)
+    t.dsr_col = 40
+    t.send(("cd %s\r" % browser).encode(), settle=0.5)
     type_until_popup(t, b"cd ")
     t.buf = b""
-    out = t.send(b"\x1b[B", settle=0.5)       # Down -> ../
-    check("preview: arrow puts the highlight in the line",
+    out = t.send(b"\x1b[B", settle=0.5)       # '..'
+    check("browser: Down previews parent path", b"../" in plain(out), out)
+    out = t.send(b"\x1b[B", settle=0.5)       # alpha/
+    check("browser: Down previews selected directory",
+          b"alpha/" in plain(out), out)
+    starts = popup_starts(out)
+    check("browser: popup follows the preview anchor",
+          len(starts) > 0 and starts[-1] < 40, out)
+    out = t.send(b"\x1b[A", settle=0.5)
+    check("browser: Up continuously replaces the preview",
           b"../" in plain(out), out)
+    t.send(b"\x1b", settle=0.8)
+    t.send(b"\x15", settle=0.2)
     t.buf = b""
-    out = t.send(b"\x1b[B", settle=0.5)       # Down -> Desktop/
-    check("preview: next arrow replaces the previous preview",
-          b"Desktop/" in plain(out), out)
-    t.buf = b""
-    out = t.send(b"\x1b[A", settle=0.5)       # Up -> back to ../
-    check("preview: arrowing back restores the earlier candidate",
-          b"../" in plain(out), out)
-    # Dismissing must give the user's own text back, not leave a preview.
-    t.buf = b""
-    out = t.send(b"\x1b\x1b", settle=0.6)
-    p = plain(out)
-    check("preview: ESC ESC restores what was typed",
-          b"Desktop" not in p and b".." not in p, p)
+    out = t.send(b"pwd\r", settle=0.7)
+    check("browser: Escape leaves cwd unchanged", browser.encode() in plain(out), out)
     t.close()
 
-    # Preview must not execute; RETURN commits, a second RETURN runs.
+    # Right enters multiple nested levels; Left restores parent frames.
     t = new_shell(env={"HISTFILE": ""})
-    t.send(b"cd /tmp/is_chain\r", settle=0.5)
+    t.dsr_col = 40
+    t.send(("cd %s\r" % browser).encode(), settle=0.5)
     type_until_popup(t, b"cd ")
-    t.send(b"\x1b[B", settle=0.4)             # ../
-    t.send(b"\x1b[B", settle=0.4)             # Desktop/
-    t.buf = b""
-    out = t.send(b"\r", settle=0.8)           # commit only
-    check("preview: first RETURN commits without executing",
-          not plain(out).rstrip().endswith(b"$"), out)
-    t.send(b"\r", settle=0.8)                 # now execute
-    t.buf = b""
-    out = t.send(b"pwd\r", settle=0.8)
-    check("preview: committed line executes as a real cd",
-          b"/tmp/is_chain/Desktop" in plain(out), out)
+    t.send(b"\x1b[B", settle=0.3)
+    t.send(b"\x1b[B", settle=0.3)             # alpha/
+    out = t.send(b"\x1b[C", settle=0.7)
+    check("browser: Right enters alpha", b"one/" in plain(out), out)
+    t.send(b"\x1b[B", settle=0.3)
+    t.send(b"\x1b[B", settle=0.3)             # one/
+    out = t.send(b"\x1b[C", settle=0.7)
+    check("browser: Right enters a second level", b"two/" in plain(out), out)
+    starts = popup_starts(out)
+    check("browser: nested preview repositions popup",
+          len(starts) > 0 and starts[-1] < 34, out)
+    t.send(b"\x1b[B", settle=0.3)
+    t.send(b"\x1b[B", settle=0.3)             # two/
+    out = t.send(b"\x1b[C", settle=0.7)
+    check("browser: Right enters a third level",
+          b"parent directory" in plain(out), out)
+    out = t.send(b"\x1b[D", settle=0.7)
+    check("browser: Left returns to the parent",
+          b"parent directory" in plain(out) and b"two/" in plain(out), out)
+    out = t.send(b"\x1b[D", settle=0.7)
+    check("browser: Left returns through the stack",
+          b"alpha/" in plain(out) and b"one/" in plain(out), out)
+    t.send(b"\x1b\x1b", settle=0.4)
     t.close()
+
+    # Enter commits the full path; the next Enter executes it normally.
+    t = new_shell(env={"HISTFILE": ""})
+    t.send(("cd %s\r" % browser).encode(), settle=0.5)
+    type_until_popup(t, b"cd ")
+    for key in (b"\x1b[B", b"\x1b[B", b"\x1b[C",
+                b"\x1b[B", b"\x1b[B", b"\x1b[C",
+                b"\x1b[B", b"\x1b[B"):
+        t.send(key, settle=0.3)
+    t.buf = b""
+    out = t.send(b"\r", settle=0.7)
+    check("browser: Enter commits without executing",
+          not plain(out).rstrip().endswith(b"$"), out)
+    t.send(b"\r", settle=0.7)
+    out = t.send(b"pwd\r", settle=0.7)
+    check("browser: committed preview executes normally",
+          (browser + "/alpha/one/two").encode() in plain(out), out)
+    t.close()
+
+    # Empty, inaccessible, hidden, spaces, special characters, symlinks,
+    # and long names all use the same cache and quoting path.
+    t = new_shell(env={"HISTFILE": ""})
+    t.send(("cd %s\r" % browser).encode(), settle=0.5)
+    type_until_popup(t, b"cd empty")
+    t.send(b"\x1b[B", settle=0.3)
+    out = t.send(b"\x1b[C", settle=0.6)
+    check("browser: empty directory opens and shows parent",
+          b"parent directory" in plain(out), out)
+    t.send(b"\x1b\x1b", settle=0.3)
+    t.close()
+
+    t = new_shell(env={"HISTFILE": ""})
+    t.send(("cd %s\r" % browser).encode(), settle=0.5)
+    type_until_popup(t, b"cd locked")
+    t.send(b"\x1b[B", settle=0.3)
+    out = t.send(b"\x1b[C", settle=0.6)
+    check("browser: inaccessible directory fails closed",
+          b"locked/" in plain(out), out)
+    t.send(b"\x1b\x1b", settle=0.3)
+    t.close()
+
+    t = new_shell(env={"HISTFILE": ""})
+    t.send(("cd %s\r" % browser).encode(), settle=0.5)
+    out = type_until_popup(t, b"cd .")
+    check("browser: hidden directory appears when requested",
+          b".hidden" in plain(out), out)
+    t.send(b"\x1b\x1b", settle=0.3)
+    t.close()
+
+    t = new_shell(env={"HISTFILE": ""})
+    t.send(("cd %s\r" % browser).encode(), settle=0.5)
+    type_until_popup(t, b"cd dir")
+    t.send(b"\x1b[B", settle=0.3)
+    out = t.send(b"\r", settle=0.6)
+    check("browser: spaces are quoted on commit",
+          b"'dir with spaces'/" in plain(out), out)
+    t.send(b"\r", settle=0.6)
+    out = t.send(b"pwd\r", settle=0.7)
+    check("browser: quoted path executes correctly",
+          (browser + "/dir with spaces").encode() in plain(out), out)
+    t.close()
+
+    t = new_shell(env={"HISTFILE": ""})
+    t.send(("cd %s\r" % browser).encode(), settle=0.5)
+    type_until_popup(t, b"cd sp")
+    t.send(b"\x1b[B", settle=0.3)
+    out = t.send(b"\x1b[C", settle=0.6)
+    check("browser: special characters are quoted and navigable",
+          b"'sp&ce'/" in plain(out) and b"child/" in plain(out), out)
+    t.send(b"\x1b\x1b", settle=0.3)
+    t.close()
+
+    t = new_shell(env={"HISTFILE": ""})
+    t.send(("cd %s\r" % browser).encode(), settle=0.5)
+    type_until_popup(t, b"cd alpha-")
+    t.send(b"\x1b[B", settle=0.3)
+    out = t.send(b"\x1b[C", settle=0.6)
+    check("browser: directory symlinks remain navigable",
+          b"one/" in plain(out), out)
+    t.send(b"\x1b\x1b", settle=0.3)
+    t.close()
+
+    t = new_shell(env={"HISTFILE": ""})
+    t.send(("cd %s\r" % browser).encode(), settle=0.5)
+    type_until_popup(t, b"cd long_")
+    t.send(b"\x1b[B", settle=0.3)
+    out = t.send(b"\x1b[C", settle=0.6)
+    check("browser: long names remain navigable",
+          b"leaf/" in plain(out), out)
+    t.send(b"\x1b\x1b", settle=0.3)
+    t.close()
+
+    os.chmod(os.path.join(browser, "locked"), 0o755)
 
     # ---- 25. debounce: coalesce rapid typing -----------------------
     # Each popup redraw begins with a DSR probe, so counting those

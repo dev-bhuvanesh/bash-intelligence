@@ -98,12 +98,286 @@ static rl_voidfunc_t *orig_redisplay = 0;
 static int in_hook = 0;
 static int hist_browsing = 0;		/* browsing history with the arrows */
 
+/* A cd popup is a logical browser over the completion region.  PATH is
+   used for cache lookups; REL is the raw path below the region start. */
+#define SUGG_DIR_BROWSER_MAX	64
+typedef struct dir_browser_frame
+{
+  char *path;
+  char *rel;
+  char *selected;
+}
+dir_browser_frame_t;
+
+static dir_browser_frame_t dir_browser[SUGG_DIR_BROWSER_MAX];
+static int dir_browser_depth = 0;
+static int dir_browser_active = 0;
+static int dir_browser_redraw_pending = 0;
+
 /* ---------------------------------------------------------------- */
 /*			     Helpers				    */
 /* ---------------------------------------------------------------- */
 
 /* Defined with the rest of the inline-preview code further down. */
 static void preview_forget (void);
+static void preview_put (const char *);
+static void free_items (void);
+static void compute_cd_listing (const char *, const char *, int);
+
+static void
+dir_browser_frame_free (dir_browser_frame_t *f)
+{
+  xfree (f->path);
+  xfree (f->rel);
+  xfree (f->selected);
+  f->path = 0;
+  f->rel = 0;
+  f->selected = 0;
+}
+
+static void
+dir_browser_reset (void)
+{
+  int i;
+
+  for (i = 0; i < dir_browser_depth; i++)
+    dir_browser_frame_free (&dir_browser[i]);
+  dir_browser_depth = 0;
+  dir_browser_active = 0;
+  dir_browser_redraw_pending = 0;
+}
+
+static dir_browser_frame_t *
+dir_browser_current (void)
+{
+  if (dir_browser_active == 0 || dir_browser_depth <= 0)
+    return 0;
+  return &dir_browser[dir_browser_depth - 1];
+}
+
+static void
+dir_browser_start (const char *path)
+{
+  dir_browser_reset ();
+  if (path == 0 || *path == '\0')
+    path = ".";
+  dir_browser[0].path = savestring (path);
+  dir_browser[0].rel = savestring ("");
+  dir_browser[0].selected = 0;
+  dir_browser_depth = 1;
+  dir_browser_active = 1;
+}
+
+static char *
+dir_browser_child_path (const char *path, const char *name)
+{
+  size_t pl, nl, need;
+  char *s;
+
+  pl = strlen (path);
+  nl = strlen (name);
+  need = pl + (pl > 0 && path[pl - 1] == '/' ? 0 : 1) + nl + 1;
+  s = (char *)xmalloc (need);
+  memcpy (s, path, pl);
+  if (pl > 0 && path[pl - 1] != '/')
+    s[pl++] = '/';
+  memcpy (s + pl, name, nl + 1);
+  return s;
+}
+
+static int
+dir_browser_quote_p (int c)
+{
+  const char *chars;
+
+  chars = rl_filename_quote_characters;
+  if (chars == 0)
+    chars = " \t\n\\\"'@<>=;|&()#$`?*[!:{~";
+  return strchr (chars, c) != 0;
+}
+
+/* Quote a single path component using the same shell-safe primitive used
+   by Readline's completion code. */
+static size_t
+dir_browser_append_component (char *out, size_t used, const char *s,
+			      size_t len)
+{
+  char *raw, *quoted;
+  size_t ql;
+  int i, quote;
+
+  if (len == 0)
+    return used;
+  raw = (char *)xmalloc (len + 1);
+  memcpy (raw, s, len);
+  raw[len] = '\0';
+  quote = 0;
+  for (i = 0; i < (int)len; i++)
+    if (dir_browser_quote_p ((unsigned char)raw[i]))
+      {
+	quote = 1;
+	break;
+      }
+  if (quote)
+    {
+	quoted = sh_single_quote (raw);
+	ql = strlen (quoted);
+	memcpy (out + used, quoted, ql);
+	used += ql;
+	xfree (quoted);
+    }
+  else
+    {
+	memcpy (out + used, raw, len);
+	used += len;
+    }
+  xfree (raw);
+  return used;
+}
+
+/* Return the path inserted at REGION_START.  LEAF is the selected entry;
+   a NULL leaf previews the directory currently being browsed. */
+static char *
+dir_browser_insert_text (const char *leaf)
+{
+  dir_browser_frame_t *f;
+  const char *p, *q;
+  size_t rl, ll, cap, used;
+  char *out;
+
+  f = dir_browser_current ();
+  if (f == 0)
+    return leaf ? savestring (leaf) : savestring ("");
+  rl = strlen (f->rel);
+  ll = leaf ? strlen (leaf) : 0;
+  cap = (rl + ll + 1) * 8 + 16;
+  out = (char *)xmalloc (cap);
+  used = 0;
+  p = f->rel;
+  while (*p)
+    {
+      q = strchr (p, '/');
+      if (q == 0)
+	q = p + strlen (p);
+      used = dir_browser_append_component (out, used, p,
+					     (size_t)(q - p));
+      if (*q == '/')
+	out[used++] = '/';
+      p = *q ? q + 1 : q;
+    }
+  if (leaf)
+    {
+      used = dir_browser_append_component (out, used, leaf, ll);
+      out[used++] = '/';
+    }
+  out[used] = '\0';
+  return out;
+}
+
+static void
+dir_browser_restore_selection (const char *name)
+{
+  int i;
+
+  item_sel = -1;
+  if (name == 0)
+    return;
+  for (i = 0; i < item_count; i++)
+    if (strcmp (items[i].text, name) == 0)
+      {
+	item_sel = i;
+	sel_explicit = 1;
+	return;
+      }
+}
+
+static void
+dir_browser_redraw (const char *restore_name)
+{
+  dir_browser_frame_t *f;
+
+  f = dir_browser_current ();
+  if (f == 0)
+    return;
+  free_items ();
+  compute_cd_listing (f->path, "", 0);
+  dir_browser_restore_selection (restore_name);
+  dir_browser_redraw_pending = 1;
+}
+
+static int
+dir_browser_live_p (void)
+{
+  return dir_browser_active && cur_mode == SUGG_MODE_CD &&
+	 sugg_popup_visible ();
+}
+
+/* Enter a highlighted directory without changing the shell's cwd. */
+static int
+dir_browser_enter (void)
+{
+  dir_browser_frame_t *parent, *child;
+  const sugg_item_t *it;
+  sugg_dent_t *ents;
+  char *path, *rel, *text;
+  size_t rl, nl, need;
+  int n;
+
+  if (dir_browser_live_p () == 0 || item_sel < 0 ||
+      item_sel >= item_count || dir_browser_depth >= SUGG_DIR_BROWSER_MAX)
+    return 0;
+  parent = dir_browser_current ();
+  it = &items[item_sel];
+  path = dir_browser_child_path (parent->path, it->text);
+  n = sugg_dircache_get (path, &ents);
+  if (n < 0)
+    {
+      xfree (path);
+      return 0;
+    }
+
+  xfree (parent->selected);
+  parent->selected = savestring (it->text);
+  rl = strlen (parent->rel);
+  nl = strlen (it->text);
+  need = rl + nl + 2;
+  rel = (char *)xmalloc (need);
+  memcpy (rel, parent->rel, rl);
+  memcpy (rel + rl, it->text, nl);
+  rel[rl + nl] = '/';
+  rel[rl + nl + 1] = '\0';
+
+  child = &dir_browser[dir_browser_depth++];
+  child->path = path;
+  child->rel = rel;
+  child->selected = 0;
+  item_sel = -1;
+  sel_explicit = 0;
+  dir_browser_redraw (0);
+  text = dir_browser_insert_text (0);
+  preview_put (text);
+  xfree (text);
+  return 1;
+}
+
+static int
+dir_browser_back (void)
+{
+  dir_browser_frame_t *child, *parent;
+  char *text;
+
+  if (dir_browser_live_p () == 0 || dir_browser_depth <= 1)
+    return 0;
+  child = dir_browser_current ();
+  dir_browser_frame_free (child);
+  dir_browser_depth--;
+  parent = dir_browser_current ();
+  dir_browser_redraw (parent->selected);
+  text = dir_browser_insert_text (0);
+  preview_put (text);
+  xfree (text);
+  return 1;
+}
 
 /* Free the current candidate list. */
 static void
@@ -524,6 +798,7 @@ compute_cd_items (const char *arg, int alen)
   else
     dirpath = savestring (dirstr);
 
+  dir_browser_start (dirpath);
   home = sh_get_env_value ("HOME");
 
   /* ".." always comes first when it matches what has been typed. */
@@ -571,6 +846,53 @@ compute_cd_items (const char *arg, int alen)
 
   xfree (dirpath);
   xfree (dirstr);
+}
+
+/* Fill ITEMS for a browser frame.  The ordinary provider above retains
+   its original argument parsing; this path reuses the same cache and
+   ordering rules for an already-resolved directory. */
+static void
+compute_cd_listing (const char *dirpath, const char *base, int blen)
+{
+  char *home;
+  sugg_dent_t *ents;
+  int n, i;
+
+  home = sh_get_env_value ("HOME");
+  if (strncmp ("..", base, (size_t)blen) == 0 && item_count < SUGG_MAX_ITEMS)
+    {
+      items[item_count].text = savestring ("..");
+      items[item_count].icon = SUGG_ICON_PARENT;
+      items[item_count].desc = 0;
+      item_count++;
+    }
+
+  n = sugg_dircache_get (dirpath, &ents);
+  {
+    int dstart = item_count;
+
+    for (i = 0; i < n && item_count < SUGG_MAX_ITEMS; i++)
+      {
+	if (ents[i].is_dir == 0)
+	  continue;
+	if (blen == 0 && ents[i].is_hidden)
+	  continue;
+	if (strncmp (ents[i].name, base, (size_t)blen) != 0)
+	  continue;
+	if (blen == 0 || (blen == 1 && base[0] == '.'))
+	  {
+	    if (strcmp (ents[i].name, "..") == 0)
+	      continue;
+	  }
+	items[item_count].text = savestring (ents[i].name);
+	items[item_count].icon = dir_icon (dirpath, &ents[i], home);
+	items[item_count].desc = 0;
+	item_count++;
+      }
+    if (item_count - dstart > 1)
+      qsort (items + dstart, (size_t)(item_count - dstart),
+	     sizeof (sugg_item_t), cd_item_cmp);
+  }
 }
 
 /* Fill ITEMS with directory contents for a file argument: matching
@@ -664,6 +986,7 @@ compute_items (void)
 
   /* A genuine edit: whatever the user typed is now the line itself,
      so the saved pre-preview text is stale. */
+  dir_browser_reset ();
   preview_forget ();
 
   free_items ();
@@ -738,7 +1061,10 @@ compute_items (void)
       }
       compute_cd_items (line + as, point - as);
       if (item_count == 0)
-	cur_mode = SUGG_MODE_NONE;
+	{
+	  cur_mode = SUGG_MODE_NONE;
+	  dir_browser_reset ();
+	}
       return;
     }
 
@@ -1079,9 +1405,11 @@ sugg_redisplay_hook (void)
       /* Same state (e.g. selection moved): repaint with current sel. */
       xfree (sig);
       if (item_count > 0)
-	sugg_popup_draw (items, item_count, item_sel, anchor_cols, 0);
+	sugg_popup_draw (items, item_count, item_sel, anchor_cols,
+			 dir_browser_redraw_pending ? 1 : 0);
       else
 	sugg_popup_clear ();
+      dir_browser_redraw_pending = 0;
     }
 
   in_hook = 0;
@@ -1158,22 +1486,27 @@ accept_selection (void)
   chain = (cur_mode == SUGG_MODE_CMD &&
 	   sugg_arg_type (it->text) != SUGG_ARG_NONE);
 
-  l = strlen (it->text);
-  ins = (char *)xmalloc (l + 2);
-  memcpy (ins, it->text, l);
-  if (cur_mode == SUGG_MODE_CD ||
-      (cur_mode == SUGG_MODE_FILE && dir_icon_p (it->icon)))
-    {
-      ins[l] = '/';
-      ins[l + 1] = '\0';
-    }
-  else if (chain)
-    {
-      ins[l] = ' ';
-      ins[l + 1] = '\0';
-    }
+  if (cur_mode == SUGG_MODE_CD && dir_browser_active)
+    ins = dir_browser_insert_text (it->text);
   else
-    ins[l] = '\0';
+    {
+      l = strlen (it->text);
+      ins = (char *)xmalloc (l + 2);
+      memcpy (ins, it->text, l);
+      if (cur_mode == SUGG_MODE_CD ||
+	    (cur_mode == SUGG_MODE_FILE && dir_icon_p (it->icon)))
+	{
+	  ins[l] = '/';
+	  ins[l + 1] = '\0';
+	}
+      else if (chain)
+	{
+	  ins[l] = ' ';
+	  ins[l + 1] = '\0';
+	}
+      else
+	ins[l] = '\0';
+    }
 
   rl_begin_undo_group ();
   rl_delete_text (region_start, rl_point);
@@ -1183,6 +1516,9 @@ accept_selection (void)
 
   sugg_rank_note_use (it->text);
   xfree (ins);
+
+  if (cur_mode == SUGG_MODE_CD)
+    dir_browser_reset ();
 
   if (chain)
     {
@@ -1283,17 +1619,22 @@ preview_show (void)
     }
 
   /* Same shape the accept path produces, so committing is a no-op. */
-  l = strlen (it->text);
-  ins = (char *)xmalloc (l + 2);
-  memcpy (ins, it->text, l);
-  if (cur_mode == SUGG_MODE_CD ||
-      (cur_mode == SUGG_MODE_FILE && dir_icon_p (it->icon)))
-    {
-      ins[l] = '/';
-      ins[l + 1] = '\0';
-    }
+  if (cur_mode == SUGG_MODE_CD && dir_browser_active)
+    ins = dir_browser_insert_text (it->text);
   else
-    ins[l] = '\0';
+    {
+      l = strlen (it->text);
+      ins = (char *)xmalloc (l + 2);
+      memcpy (ins, it->text, l);
+      if (cur_mode == SUGG_MODE_CD ||
+	    (cur_mode == SUGG_MODE_FILE && dir_icon_p (it->icon)))
+	{
+	  ins[l] = '/';
+	  ins[l + 1] = '\0';
+	}
+      else
+	ins[l] = '\0';
+    }
 
   preview_put (ins);
   xfree (ins);
@@ -1367,11 +1708,16 @@ sugg_cmd_backspace (int count, int key)
   return rl_rubout (count, key);
 }
 
-/* Right arrow: accept the highlighted suggestion; with nothing
-   highlighted it stays a plain cursor movement. */
+/* Right arrow enters a highlighted cd directory; other popup modes keep
+   their existing accept behavior. */
 static int
 sugg_cmd_right (int count, int key)
 {
+  if (dir_browser_live_p () && item_sel >= 0)
+    {
+      dir_browser_enter ();
+      return 0;
+    }
   if (popup_hot_p () && item_sel >= 0)
     {
       accept_selection ();
@@ -1380,15 +1726,28 @@ sugg_cmd_right (int count, int key)
   return rl_forward_char (count, key);
 }
 
+/* Left arrow returns to the previous cd browsing frame. */
+static int
+sugg_cmd_left (int count, int key)
+{
+  if (dir_browser_live_p () && dir_browser_depth > 1)
+    {
+      dir_browser_back ();
+      return 0;
+    }
+  return rl_backward_char (count, key);
+}
+
 /* TAB: close the popup and run normal readline completion.  Accepting
    is done with RETURN or the right arrow. */
 static int
 sugg_cmd_tab (int count, int key)
 {
-  if (popup_hot_p ())
+  if (popup_hot_p () || dir_browser_live_p ())
     {
       preview_revert ();
       sugg_popup_clear ();
+      dir_browser_reset ();
       pending_suppress = 1;
       xfree (cur_sig);
       cur_sig = 0;
@@ -1535,16 +1894,17 @@ sugg_cmd_return (int count, int key)
   return rl_newline (count, key);
 }
 
-/* ESC ESC: close the popup for the current input state. */
+/* ESC (or ESC ESC): close the popup for the current input state. */
 static int
 sugg_cmd_close (int count, int key)
 {
-  if (popup_hot_p ())
+  if (popup_hot_p () || dir_browser_live_p ())
     {
       /* Dismissing restores the user's own text: a preview is a look,
 	 not an edit. */
       preview_revert ();
       sugg_popup_clear ();
+      dir_browser_reset ();
       pending_suppress = 1;
       /* Force the hook to store the suppression signature. */
       xfree (cur_sig);
@@ -1566,13 +1926,19 @@ bind_keys (Keymap map)
   rl_bind_keyseq_in_map ("\033[B", sugg_cmd_next, map);
   rl_bind_keyseq_in_map ("\033OB", sugg_cmd_next, map);
   rl_bind_keyseq_in_map ("\033[C", sugg_cmd_right, map);
+  rl_bind_keyseq_in_map ("\033[D", sugg_cmd_left, map);
   rl_bind_keyseq_in_map ("\033OC", sugg_cmd_right, map);
+  rl_bind_keyseq_in_map ("\033OD", sugg_cmd_left, map);
   rl_bind_keyseq_in_map ("\t", sugg_cmd_tab, map);
   rl_bind_keyseq_in_map ("\r", sugg_cmd_return, map);
   rl_bind_keyseq_in_map ("\n", sugg_cmd_return, map);
   rl_bind_keyseq_in_map (" ", sugg_cmd_space, map);
   rl_bind_keyseq_in_map ("\177", sugg_cmd_backspace, map);
   rl_bind_keyseq_in_map ("\010", sugg_cmd_backspace, map);
+  /* A bare ESC is the fallback of the ESC-prefixed keymap.  Binding it
+     here keeps the longer arrow sequences intact while making a single
+     Escape dismiss the popup after Readline's normal key-sequence wait. */
+  rl_bind_keyseq_in_map ("\033", sugg_cmd_close, map);
   rl_bind_keyseq_in_map ("\033\033", sugg_cmd_close, map);
 }
 
