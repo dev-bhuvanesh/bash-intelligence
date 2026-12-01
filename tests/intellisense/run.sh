@@ -5,8 +5,15 @@
 # Run from the top of a configured bash build tree.
 
 set -e
-top=${1:-$(pwd)}
-here=$(dirname "$0")
+top=$(cd "${1:-.}" && pwd)
+here=$(cd "$(dirname "$0")" && pwd)
+
+# The source lists below are expanded unquoted so that they split into
+# separate files, which also splits an absolute path containing a space
+# ("bash-5.3 v2/...") into nonexistent files.  Working from the top of
+# the tree keeps those lists relative and therefore free of spaces; every
+# remaining absolute path is quoted.
+cd "$top"
 
 # One definition of the data layer, used by every suite below.
 #
@@ -18,21 +25,21 @@ here=$(dirname "$0")
 # pointing at the list.  A single definition removes the class of
 # mistake: a module added here reaches every suite at once.
 DATA_SRC="\
-$top/lib/readline/strpool.c \
-$top/lib/readline/suggmodel.c \
-$top/lib/readline/dbversion.c \
-$top/lib/readline/datastore.c \
-$top/lib/readline/suggdb.c"
+lib/readline/strpool.c \
+lib/readline/suggmodel.c \
+lib/readline/dbversion.c \
+lib/readline/datastore.c \
+lib/readline/suggdb.c"
 
 # Layers built on the data layer.  Kept separate so a suite states what
 # it exercises, rather than every suite linking everything.
-CACHE_SRC="$top/lib/readline/suggcache.c"
-INDEX_SRC="$top/lib/readline/prefixidx.c $CACHE_SRC"
-PCACHE_SRC="$top/lib/readline/pcache.c"
-EFFIC_SRC="$top/lib/readline/lazydesc.c $top/lib/readline/resultwin.c"
-INCR_SRC="$top/lib/readline/incremental.c"
+CACHE_SRC="lib/readline/suggcache.c"
+INDEX_SRC="lib/readline/prefixidx.c $CACHE_SRC"
+PCACHE_SRC="lib/readline/pcache.c"
+EFFIC_SRC="lib/readline/lazydesc.c lib/readline/resultwin.c"
+INCR_SRC="lib/readline/incremental.c"
 
-CC_TEST="cc -O2 -DHAVE_CONFIG_H -I$top -I$top/lib/readline"
+CC_TEST="cc -O2 -DHAVE_CONFIG_H -I. -Ilib/readline"
 
 echo "== data layer tests (model/store/databases/versioning) =="
 $CC_TEST -o /tmp/is_datalayer "$here/datalayer_test.c" $DATA_SRC

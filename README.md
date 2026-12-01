@@ -165,8 +165,6 @@ pseudo-terminal and checks the raw output bytes. `run.sh` also reruns the
 memory-lifetime and efficiency suites under AddressSanitizer and
 UndefinedBehaviorSanitizer when they are available.
 
-> `run.sh` does not currently work when the checkout path contains a space.
-
 ---
 
 ## How it works
