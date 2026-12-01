@@ -1,0 +1,224 @@
+# Bash IntelliSense
+
+GNU Bash 5.3 with two additions for interactive use:
+
+1. **IntelliSense**, a VS Code-style suggestion popup that appears *while you
+   type*, with no TAB press. It suggests commands, directories, files, flags
+   and frequently used command lines.
+2. **`pkg`**, a builtin that installs, updates and removes software on any
+   major Linux distribution using everyday names such as `pkg install google chrome`.
+
+Both features are written in C inside the Bash and readline source tree.
+There are no plugins, scripts, curses dependency or helper processes.
+**Non-interactive Bash is unchanged:** scripts, pipes and `bash -c` behave
+byte-for-byte like upstream Bash 5.3.
+
+```
+$ gi
+  git                 Version control
+  ginstall-info       Update info/dir entries
+  gio                 GIO commandline tool
+  gio-querymodules    GIO module cache creation
+```
+
+---
+
+## Features
+
+### IntelliSense popup
+
+- **Live command suggestions.** While you type the first word, the popup
+  lists matching `$PATH` executables, builtins and reserved words, each with
+  a one-line description.
+- **Directory browser after `cd`.** Only directories are listed, with `..`
+  first and hidden directories excluded. The list filters as you type, and
+  `~`, relative, absolute and nested paths all work. Right arrow enters a
+  directory, Left arrow goes back, and Up/Down preview the path in the line
+  without changing your working directory.
+- **File suggestions** after file commands such as `vim`, `nano`, `cat`,
+  `less`, `cp`, `mv`, `rm`, `code`, `python` and `tar`. Directories are
+  listed first, then files.
+- **Flag and subcommand hints.** After common commands such as `ls`, `grep`,
+  `tar`, `git`, `apt` and `systemctl`, the popup lists their options with
+  real descriptions. Typing `-` after any other command offers the universal
+  options (`--help`, `--version`, …).
+- **Typo tolerance.** `cet` finds `cat`, `mkdr` finds `mkdir` and `chmdo`
+  finds `chmod`. This uses optimal string alignment distance (Levenshtein
+  plus adjacent transposition) and only runs when few exact matches exist.
+- **Frequently used lines.** A command line you have run four times in the
+  current session is offered again. This data is kept in memory only and is
+  never read from or written to your history file.
+- **Ranking.** Suggestions are ordered by exact prefix, then how often you
+  used them this session, how recently, a curated popularity tier, and
+  finally alphabetically.
+- **Scrolling.** At most 8 rows are shown, with a scrollbar when there are
+  more.
+- **Debounced redraws.** The suggestion list waits for typing to settle
+  (50 ms by default). Typed characters are never delayed.
+- **Accurate descriptions.** About 2,500 curated table rows are compiled
+  into the shell. A command nothing is known about gets a blank
+  description, never invented text.
+
+### `pkg`: cross-distribution software manager
+
+```sh
+pkg install visual studio code
+pkg update steam
+pkg delete google chrome
+pkg info vlc media player
+pkg download visual studio code
+```
+
+- Detects the system package manager: **apt, dnf, yum, pacman, zypper or
+  apk**.
+- Translates everyday names into real package names, and includes setup
+  steps for vendors' own repositories and snaps.
+- Always prints the exact command first and runs it only after you answer
+  `y`. `info` is read only.
+- `-y` skips the confirmation and `-n` is a dry run that only prints the
+  command.
+- Interactive shells also get the aliases `install`, `update`, `delete`,
+  `info` and `download`. Set `BASH_PKG_ALIASES=0` to turn them off.
+
+---
+
+## Keyboard controls
+
+These keys apply only while the popup is visible. With no popup, every key
+behaves exactly as in stock readline.
+
+| Key | Action |
+|---|---|
+| Up / Down | Move the highlight and preview it in the edit line |
+| Right | Accept the suggestion, or enter the highlighted `cd` directory |
+| Left | Return to the previous `cd` browsing level |
+| Enter | Commit the highlighted suggestion; press Enter again to run it |
+| TAB | Close the popup and use normal readline completion |
+| Esc (or Esc Esc) | Close the popup and restore what you typed |
+
+Accepting a command such as `cd` inserts it with a trailing space and opens
+the matching list straight away. Nothing is executed until you press Enter.
+Ctrl+C, Ctrl+D and Ctrl+L are deliberately left unbound.
+
+---
+
+## Configuration
+
+| Variable | Effect |
+|---|---|
+| `BASH_INTELLISENSE=0` (or `no`, `off`) | Disable the popup entirely |
+| `BASH_INTELLISENSE_DEBOUNCE_MS` | Settle interval in ms: default 50, `0` disables, maximum 1000 |
+| `BASH_INTELLISENSE_FUZZY=0` | Disable typo-tolerant matching |
+| `BASH_INTELLISENSE_THEME` | `flat` (default in UTF-8) or `box` for a bordered popup |
+| `BASH_PKG_ALIASES=0` | Do not define the `install`/`update`/… aliases |
+
+The popup also switches itself off when stdin or stdout is not a terminal,
+when `TERM` is unset, `dumb` or `emacs`, or when the terminal does not answer
+cursor-position queries.
+
+---
+
+## Build and run
+
+```sh
+./configure
+make
+./bash --norc -i          # try it without installing
+```
+
+> **Make sure `configure` reports `using libtinfo`.** Install
+> `libncurses-dev` (Debian/Ubuntu) or `ncurses-devel` (Fedora/RHEL) first.
+> Without a terminfo library, `configure` falls back to the bundled termcap,
+> readline disables bracketed paste, and **a pasted multi-line block runs
+> line by line**. If you can't install the dev package, link the runtime
+> library instead:
+>
+> ```sh
+> mkdir -p .termlib
+> ln -sf /lib/x86_64-linux-gnu/libtinfo.so.6 .termlib/libtinfo.so
+> ./configure LDFLAGS="-L$PWD/.termlib"
+> ```
+
+Try the new shell with `./bash --norc -i` before deciding to install it. The
+project does not replace `/bin/bash` or change your login shell.
+
+Quick checks:
+
+```sh
+./bash -c 'echo $((6*7))'           # prints 42 and nothing else
+./bash -ic 'type pkg; type -a ls'   # pkg is a builtin; ls is still the system command
+BASH_INTELLISENSE=0 ./bash --norc -i
+```
+
+---
+
+## Tests
+
+```sh
+sh tests/intellisense/run.sh        # IntelliSense suites (needs python3 and a built ./bash)
+cd tests && sh run-all              # upstream Bash regression suite
+```
+
+`tests/intellisense/` contains C unit and benchmark suites, plus
+`integration_pty.py`, which drives the built shell through a
+pseudo-terminal and checks the raw output bytes. `run.sh` also reruns the
+memory-lifetime and efficiency suites under AddressSanitizer and
+UndefinedBehaviorSanitizer when they are available.
+
+> `run.sh` does not currently work when the checkout path contains a space.
+
+---
+
+## How it works
+
+```
+key press
+  → readline edits and repaints the line   (unchanged)
+  → sugg_redisplay_hook()                  lib/readline/suggestion.c
+      → wait for typing to settle (debounce)
+      → choose a mode: command | cd | file | flag
+      → collect, rank and draw the popup   one write(2) per frame
+```
+
+All new code lives in separate files. The only change to the shell core is
+a short block in `bashline.c` (`initialize_readline()`) that starts the
+engine and defines the `pkg` aliases. The other changes add build rules to
+three `Makefile.in` files.
+
+| Module (`lib/readline/`) | Role |
+|---|---|
+| `suggestion.c` | Engine, readline hook, modes, key bindings, debounce |
+| `popup.c` | VT100/ECMA-48 renderer, layout and scrollbar |
+| `matcher.c` | Trie over `$PATH`, rebuilt only when `$PATH` changes |
+| `descriptions.c` | Curated descriptions, popularity tiers and flag tables |
+| `fuzzy.c` | Typo-tolerant matching |
+| `cache.c` | Directory listing cache and result LRU cache |
+| `ranking.c`, `histmatch.c` | Session-only frequency and recency, promoted lines |
+| `fileicons.c` | File-type classification |
+
+The `pkg` logic is in `pkgmgr.c`, which only builds command strings, and in
+`builtins/pkg.def`, which confirms and runs them.
+
+Another group of modules is built and unit-tested but **not yet connected**
+to the popup: a suggestion data model, databases, an in-memory and an
+on-disk cache, prefix indexes, incremental updates, string interning, lazy
+descriptions and bounded result windows. They are waiting for a later
+integration step.
+
+**Measured performance** (from the bundled benchmarks): about 3 µs per
+keystroke lookup across 50,000 commands, a 1.4 µs directory-cache hit, and
+about 1.1 MiB of trie memory for 50,000 names.
+
+---
+
+## Documentation
+
+- [`README.INTELLISENSE`](README.INTELLISENSE): full feature reference
+- [`CLAUDE.md`](CLAUDE.md): architecture and contributor notes
+- [`README`](README): the original GNU Bash 5.3 README
+
+## License
+
+Bash is free software under the **GNU General Public License v3 or later**.
+See [`COPYING`](COPYING). The additions in this repository use the same
+license.
