@@ -7,7 +7,7 @@ the feature is and why. This file is the **operating manual** — how to
 build, change, verify and not break it.
 
 Every factual claim here was checked against the working tree on
-**2026-08-16** and carries a `file:line` anchor where one applies. Anchors
+**2026-12-09** and carries a `file:line` anchor where one applies. Anchors
 rot. If one does not resolve, re-verify before trusting the sentence around
 it, and fix the anchor in the same session.
 
@@ -36,37 +36,46 @@ because "nothing calls it".
 
 ## 1. Ground truth
 
-State of this checkout, verified 2026-08-16.
+State of this checkout, verified 2026-12-09.
 
 | Fact | Value |
 |---|---|
-| Branch | `dev-bhuvanesh` (only branch, no remotes) |
-| Working tree | clean |
-| Base | GNU Bash 5.3 upstream |
-| Configured? | **Yes** — `config.status`, `Makefile`, `config.h` present |
-| Built? | **Yes** — `./bash` and `lib/readline/libreadline.a` present |
-| `.termlib/` | contains the load-bearing `libtinfo.so` symlink |
+| Remote | `origin` = GitHub `dev-bhuvanesh/bash-intelligence` (`main` plus working branches) |
+| Base | GNU Bash 5.3 upstream, commit `005ba84` |
+| Tracked build products | **None** since `698dddc`; `.gitignore` covers them |
+| Configured / built? | Not in a fresh clone — run `./configure && make` first ([§3](#3-build)) |
+| `.termlib/` | tracked `libtinfo.so` symlink, the link-time shim of [§3.1](#31-terminfo-is-load-bearing) |
 | Modules | flat in `lib/readline/`; **no** `intellisense/` subdirectory |
+| CI | `.github/workflows/intellisense.yml`, green on `ubuntu-24.04` |
 
-Commit history (newest first):
+History, newest first (`git log --oneline` for the rest):
 
 ```
-bb886ac readme update
-ca9b3fa code cleand up
-c6cf73a Added the efficiency madules
-5996630 Added the data structure
+77a952e CI: build from a clean checkout and run every IntelliSense suite
+2c18b7c Build: let make and MANIFEST see every IntelliSense source
+bf01ea1 Suggest for the command under the cursor, not the line's first word
+900691b pcache: safe temporaries, a checked directory, no collateral deletion
+29cc5ff resultwin: page past the ranked top without repeating or dropping entries
+9fa0387 Let a rescan own only its provider's records; never call an unwatchable source unchanged
+a9acc1a Keep the prefix index listening whatever else installs a hook
+72ad263 pkg: a dry run that runs nothing, and a yes that reaches the review
+45ff5fd Make the popup a well-behaved guest of readline and the shell
+518c17b Stop the description tables inventing text; index them
+1559315 Run every IntelliSense suite, privately, whatever fails
+7f931d6 Bound the session ranking table
+2af6b2e Notice directory changes that whole-second stamps missed
+698dddc Stop tracking build products
+28be1c1 Fix IntelliSense test runner for paths containing spaces
+...
 7ec2c1c Add scroll bar in popup
 7358f9c Add .claude and memory.md files
 005ba84 BASE: Bash 5.3 project
 ```
 
 `005ba84` already contained the entire Phase-0 feature. Everything from
-`7ec2c1c` on was added later.
-
-> **Build artifacts are committed.** `7ec2c1c` swept ~243 of them into git
-> (`bash`, `libreadline.a`, `*.o`, generated Makefiles). Every rebuild
-> therefore shows a dozen binaries as modified. Do not `git add` more; do
-> not clean them up unasked.
+`7ec2c1c` on was added later; `698dddc` onwards is the December 2026
+architecture-audit remediation, whose commit messages record the defect,
+the fix and the measurements for each change.
 
 ---
 
@@ -77,6 +86,9 @@ the change achieves. Check every one before declaring work done.
 
 1. **Non-interactive Bash stays byte-for-byte upstream.**
    `./bash -c 'echo $((6*7))'` → `42`, nothing else on stdout or stderr.
+   The engine starts only in an interactive shell
+   ([bashline.c:728-732](../bashline.c#L728-L732)), so `bind` and `read -e`
+   in a script see exactly what upstream shows them.
 2. **No subprocess during redraw.** Ever. This caused a long-lived
    terminal-corruption bug; the curated tables in `descriptions.c` exist
    precisely so the redraw path needs no external process. The `whatis`
@@ -87,37 +99,54 @@ the change achieves. Check every one before declaring work done.
 4. **Never touch `/bin/bash`. Never run `chsh`.** Test with
    `./bash --norc -i`.
 5. **Key bindings must fall through.** With no popup visible every bound
-   key calls its stock function: arrows → history/movement, TAB →
-   `rl_complete`, RETURN → accept-line, SPC → `rl_insert`, Backspace →
-   `rl_rubout`.
-6. **Ctrl+C / Ctrl+D / Ctrl+L stay unbound.**
+   key runs what it was bound to before the engine bound it — the stock
+   function, or the user's own inputrc function or macro, with its numeric
+   argument.
+6. **Ctrl+C / Ctrl+D / Ctrl+L stay unbound, and so does a bare ESC.**
+   Only ESC ESC is bound, in emacs mode
+   ([suggestion.c:2318-2319](../lib/readline/suggestion.c#L2318-L2319)).
 7. **Input is never delayed.** Waiting happens only when no input is
    pending, and only after the line has been repainted.
 8. **`in_hook` is cleared on every return path** of the redisplay hook.
 9. **Never invent user-facing text.** A blank description is correct for an
-   unknown command. Load-bearing for 2504 curated rows.
+   unknown command. Load-bearing for the curated rows; `tables_lint.py`
+   checks the data.
 10. **C89/C90 dialect**, `config.h` feature tests, surrounding brace style.
-    No declarations-after-statements, no `//` comments.
+    No declarations-after-statements, no `//` comments, no variadic macros.
 11. **A lazy `peek` never resolves.** `sugg_lazy_peek` may be called from a
     drawing path; `sugg_lazy_resolve` may not. See
     [§7](#7-two-data-handling-rules).
+12. **The renderer never queries the terminal.** No `ESC[6n`: frames are
+    placed relative to readline's own edit area. The pty suite asserts it.
+13. **Names are never trusted.** Everything displayed goes through the
+    renderer's escaping pass; everything inserted is quoted as one shell
+    word.
 
 ---
 
 ## 3. Build
 
-The tree is already configured and built. `make` is enough for most work.
+A fresh clone has no build products. Configure and build first:
 
-### 3.1 The terminfo link is load-bearing
+```sh
+./configure          # read §3.1 first on a machine without libncurses-dev
+make
+```
 
-Only relevant if you reconfigure. Skipping it silently reintroduces a bug
-where **every pasted newline executes as a real Enter**.
+### 3.1 Terminfo is load-bearing
 
-Cause chain: no terminfo `-dev` symlink here → `configure` falls back to
-bundled `lib/termcap/libtermcap.a` ("using gnutermcap") → that reads
-`/etc/termcap`, which does not exist → `tgetent` fails → readline
+Getting this wrong silently reintroduces a bug where **every pasted newline
+executes as a real Enter**.
+
+Cause chain: no terminfo `-dev` symlink → `configure` falls back to bundled
+`lib/termcap/libtermcap.a` ("using gnutermcap") → that reads
+`/etc/termcap`, which usually does not exist → `tgetent` fails → readline
 force-disables bracketed paste → Bash never emits `ESC[?2004h` → the
 terminal never frames pastes.
+
+* With `libncurses-dev` installed, configure says `using libtinfo` (or
+  `using libtermcap` where that is a link to it, as on Ubuntu). Fine.
+* Without it, use the link-time shim:
 
 ```sh
 mkdir -p .termlib
@@ -127,10 +156,11 @@ make
 ```
 
 * `./config.status --recheck` is **safe** — it replays the stored `LDFLAGS`.
-* A bare `./configure` is **not**.
+* A bare `./configure` on such a machine is **not**.
 
-Verify: `./bash -i` must emit `ESC[?2004h` at the first prompt.
-Clean alternative: `sudo apt install libncurses-dev`.
+Verify: the pty check "paste: the first prompt asks the terminal to frame
+pastes" passes; by hand, `./bash -i` emits `ESC[?2004h` at the first
+prompt. CI refuses a gnutermcap configure outright.
 
 ### 3.2 Regenerate after editing a `Makefile.in`
 
@@ -147,6 +177,14 @@ Symptom: `undefined reference` for a file you know you added.
 rm -f lib/readline/*.o lib/readline/libreadline.a bash && make
 ```
 
+### 3.4 A clean checkout's timestamps
+
+A checkout gives files arbitrary relative ages, and `Makefile.in` has rules
+that regenerate `configure` (autoconf) and `y.tab.c` (bison) when their
+sources look newer. CI therefore touches the sources, then the shipped
+generated files, before configuring. Do the same if make starts running
+autoconf or bison in a fresh clone.
+
 ---
 
 ## 4. Verify
@@ -155,34 +193,50 @@ rm -f lib/readline/*.o lib/readline/libreadline.a bash && make
 sh tests/intellisense/run.sh
 ```
 
-**11 suites, 1,105 assertions**, all must pass:
+**12 suites, 14 runs (two sanitizer passes), 1,366 assertions**, all must
+pass:
 
 | Suite | Count | Covers |
 |---|---|---|
+| `integration_pty.py` | 175 | the live shell over a pseudo-terminal |
+| `incremental_test.c` | 155 | change detection, targeting, consistency |
 | `datalayer_test.c` | 149 | model, store, databases, versioning |
-| `incremental_test.c` | 140 | change detection, targeting, consistency |
-| `efficiency_test.c` | 130 | dedup, lazy resolution, bounded retrieval |
-| `integration_pty.py` | 120 | the live shell over a pseudo-terminal |
-| `pcache_test.c` | 101 | on-disk storage, validation, atomic writes |
+| `efficiency_test.c` | 132 | dedup, lazy resolution, bounded retrieval |
+| `pcache_test.c` | 131 | on-disk storage, validation, atomic writes, file safety |
 | `cache_test.c` | 89 | lookup, metadata, size, LRU eviction |
+| `unit_bench.c` | 88 | matcher, dircache, stamps, LRU, ranking, fuzzy, descriptions, context |
 | `prefixidx_test.c` | 83 | command / option / directory indexes |
-| `lifetime_test.c` | 60 | ownership, use-after-free |
-| `unit_bench.c` | 43 | matcher, dircache, LRU, ranking, fuzzy |
+| `lifetime_test.c` | 75 | ownership, use-after-free, observers |
+| `pkgmgr_test.c` | 45 | `pkg` backend command strings |
+| `pkg_builtin_test.py` | 23 | the `pkg` builtin with stand-in package tools |
+| `tables_lint.py` | 14 | the description tables' data |
 
-`run.sh` additionally re-runs `lifetime` and `efficiency` under
+`run.sh` also re-runs `lifetime` and `efficiency` under
 **AddressSanitizer + UndefinedBehaviorSanitizer** when available. Without
 instrumentation a freed entry usually still returns plausible bytes and
 those suites pass with the defect present.
+
+`run.sh` keeps going after a failing suite, prints a summary naming every
+failure, and exits non-zero if there was one. All binaries and fixtures
+live in one private `mktemp -d` directory, removed on exit and exported to
+the suites as `$INTELLISENSE_TEST_TMP`.
 
 > `run.sh` has **one** shared source definition (`DATA_SRC` plus per-layer
 > additions). It used to carry seven duplicated lists, which caused two
 > build breaks in a single session. Do not reintroduce per-suite lists.
 
+The same run passes in CI on `ubuntu-24.04` (run `48278529395`, all 14
+runs green).
+
 ### Upstream regression suite
 
 ```sh
-cd tests && sh run-all          # must exit 0 with zero diffs
+cd tests && sh run-all          # compare against a vanilla build's output
 ```
+
+Some upstream tests are sensitive to the host (PIDs, paths, locale), so
+judge the result by diffing against the output of a build without the
+feature rather than by expecting zero diffs.
 
 ### Manual smoke checks
 
@@ -196,12 +250,16 @@ BASH_INTELLISENSE=0 ./bash -i         # kill switch
 ### Writing tests here
 
 * **Timing-sensitive tests: run 3+ times.**
-* **`Term.pump()` cannot space keystrokes** — its `select` has 50 ms
-  granularity, so `pump(0.008)` really sleeps up to 50 ms and lands on the
+* **`Term.pump()` cannot space keystrokes** — its `select` has 20 ms
+  granularity, so a short pump really sleeps longer and lands on the
   debounce boundary. Sleep for the gap and drain non-blocking
   (`type_spaced`).
-* **Count popup redraws by counting DSR probes (`\x1b[6n`)** — every draw
-  begins with one.
+* **Count popup redraws by counting frames** — every frame starts with the
+  `FRAME` sequence in `integration_pty.py` (IND…, CUU, DECSC). The harness
+  no longer answers `ESC[6n`; it records whether one was ever sent, and a
+  final check asserts none was.
+* **Assert on the screen, not only the bytes** — `vtscreen.py` models the
+  terminal, so `popup_text(t)` and `shaded_rows(t)` see what a user sees.
 * When a test fails after a behaviour change, decide whether the **test** or
   the **code** is wrong. Several here were correctly fixed rather than the
   code.
@@ -216,45 +274,51 @@ BASH_INTELLISENSE=0 ./bash -i         # kill switch
 key press
   → readline processes it (insert/delete/move — untouched)
   → readline repaints the edit line   ← the user's character is on screen HERE
-  → rl_redisplay_function = sugg_redisplay_hook()      [suggestion.c]
-      ├─ bail: recursion, feature off, popup unusable, RL_STATE_DONE,
-      │        isearch, completion, history browsing, suppressed
+  → rl_redisplay_function = sugg_redisplay_hook()      [suggestion.c:1635]
+      ├─ bail: recursion, feature off, popup unusable
+      ├─ first redisplay of a line → line_begin()      [suggestion.c:1373]
+      │      ask the shell what the line is, settle the previous line
+      │      against the history list, revalidate $PATH, reset state
+      ├─ bail: not a command line, blocked state, history browsing
       ├─ build a "point:line" signature of the edit state
       ├─ signature unchanged → cheap repaint with current highlight
-      └─ signature changed  → debounce_defer_p()
+      └─ signature changed  → debounce_defer_p()       [suggestion.c:1553]
             ├─ input queued or arriving within the settle window
             │     → return; the request stays outstanding
             └─ settled → compute_items() → sugg_popup_draw()
+                  └─ sugg_parse_context(): which command the cursor is in
 ```
 
-### 5.1 ACTIVE — 9 modules in the live path
+### 5.1 ACTIVE — 11 modules in the live path
 
 | File | Lines (c+h) | Responsibility |
 |---|---|---|
-| `suggestion.c/.h` | 1632+93 | engine and readline glue: redisplay hook, four modes, `cmd_arg_types[]`, bindings, accept/preview, debounce |
-| `popup.c/.h` | 1320+58 | renderer: plain VT100/ECMA-48, one `write(2)` per frame, DSR round trip, layout, scrollbar |
-| `descriptions.c/.h` | 2952+95 | 2504 curated rows: command descriptions, family patterns, popularity tiers, flag tables. Static data only |
-| `matcher.c/.h` | 499+58 | trie over `$PATH` plus registered builtins/keywords; rebuilt only when `$PATH` changes |
+| `suggestion.c/.h` | 2417+112 | engine and readline glue: redisplay hook, four modes, `cmd_arg_types[]`, named bindings and their fall-through, accept/preview and quoting, debounce, per-line lifecycle |
+| `descriptions.c/.h` | 3146+95 | 2,256 command descriptions, 90 family patterns, popularity tiers, flag tables for 28 commands, and their name-sorted indexes. Static data only |
+| `popup.c/.h` | 1356+75 | renderer: plain VT100/ECMA-48, one `write(2)` per frame, no terminal queries, layout, scrollbar, escaping of displayed names |
+| `matcher.c/.h` | 577+66 | trie over `$PATH` plus registered builtins/keywords; rebuilt when `$PATH` or one of its directories changes |
+| `ranking.c/.h` | 405+66 | per-session frequency/recency, RAM only, bounded at 4,096 entries |
+| `cache.c/.h` | 374+60 | directory cache keyed by device and inode + generation-checked result LRU |
 | `fuzzy.c/.h` | 372+48 | optimal string alignment (Levenshtein + transposition), fallback tier only |
-| `cache.c/.h` | 354+57 | mtime-validated directory cache + generation-checked result LRU |
-| `ranking.c/.h` | 330+59 | per-session frequency/recency, RAM only |
+| `ctxparse.c/.h` | 357+50 | which simple command the cursor is in; pure, no allocation |
 | `fileicons.c/.h` | 196+32 | extension/filename → icon class for file suggestions |
+| `dirstamp.c/.h` | 94+77 | directory stamps: identity, nanosecond times, size, the two-second racy window |
 | `histmatch.c/.h` | 64+41 | promoted lines, read out of `ranking.c` — **not** the shell's history list |
 
 ### 5.2 UNWIRED — built, tested, not connected
 
 | File | Lines (c+h) | Responsibility |
 |---|---|---|
-| `pcache.c/.h` | 966+207 | persistent on-disk cache: sharded, versioned, atomic writes |
-| `incremental.c/.h` | 883+220 | change detection and targeted incremental updates |
-| `prefixidx.c/.h` | 807+223 | sorted-array prefix indexes yielding ranges, zero-copy |
-| `suggcache.c/.h` | 696+231 | in-memory result cache, hash + intrusive LRU |
+| `pcache.c/.h` | 1215+236 | persistent on-disk cache: sharded, versioned, checksummed, exclusive temporaries, checked directory, per-`$PATH` command shards |
+| `incremental.c/.h` | 920+227 | change detection and targeted incremental updates; origin-aware rescans |
+| `prefixidx.c/.h` | 808+227 | sorted-array prefix indexes yielding ranges, zero-copy |
+| `suggcache.c/.h` | 742+241 | in-memory result cache, hash + intrusive LRU, eviction observers |
 | `datastore.c/.h` | 521+161 | storage interface + in-memory backend |
-| `suggdb.c/.h` | 422+172 | command and option databases; owns the lifetime hook |
+| `suggdb.c/.h` | 485+183 | command and option databases; owns the lifetime hook and observer list |
 | `lazydesc.c/.h` | 407+122 | deferred, once-only description resolution |
+| `resultwin.c/.h` | 321+117 | bounded selection of the visible window, deep paging without repeats |
 | `strpool.c/.h` | 274+87 | interning for repeated strings |
 | `suggmodel.c/.h` | 273+157 | `sugg_entry_t`: one record for every suggestion kind |
-| `resultwin.c/.h` | 258+113 | bounded selection of the visible window |
 | `dbversion.c/.h` | 82+76 | schema version and compatibility policy |
 
 They *are* connected to each other (`strpool` ← `suggmodel` ← everything
@@ -266,32 +330,38 @@ else). They are simply not connected to the shell. See
 * `cheats.c/.h` — superseded by the flag tables in `descriptions.c`.
 * the `whatis(1)` live lookup in `descriptions.c` — it contained a
   `fork`/`execlp` that would have violated invariant 2.
+* the DSR (`ESC[6n`) cursor-position round trip and `DSR_MAX_FAILURES` —
+  replaced by drawing relative to readline's edit area (invariant 12).
 * `SUGG_HIST_SCAN` — referenced only by a stale comment.
 * `lib/readline/intellisense/` — an empty directory.
-* popup icons — `popup.c:1138` pins `iconw = 0`.
+* popup icons — [popup.c:1255](../lib/readline/popup.c#L1255) pins
+  `iconw = 0`.
 
-### Modes — [suggestion.c:76-80](../lib/readline/suggestion.c#L76-L80)
+### Modes — [suggestion.c:79-83](../lib/readline/suggestion.c#L79-L83)
 
 | Mode | Value | Trigger | Provider |
 |---|---|---|---|
 | `SUGG_MODE_NONE` | 0 | nothing to show | — |
-| `SUGG_MODE_CMD` | 1 | cursor inside the first word | `matcher` + `histmatch` + `fuzzy` |
-| `SUGG_MODE_CD` | 2 | first word declares `SUGG_ARG_DIR` | `cache` |
+| `SUGG_MODE_CMD` | 1 | cursor inside the command word | `matcher` + `histmatch` + `fuzzy` |
+| `SUGG_MODE_CD` | 2 | the command declares `SUGG_ARG_DIR` | `cache` |
 | `SUGG_MODE_ARG` | 3 | command word complete | `descriptions` flag tables |
-| `SUGG_MODE_FILE` | 4 | first word declares `SUGG_ARG_FILE` | `cache` + `fileicons` |
+| `SUGG_MODE_FILE` | 4 | the command declares `SUGG_ARG_FILE` | `cache` + `fileicons` |
 
-There are **four** modes plus NONE. There is no `SUGG_MODE_LIST`, and no
-`sysprov.c` — neither has ever existed in this tree.
+"The command word" is the one `sugg_parse_context()`
+([ctxparse.c:196](../lib/readline/ctxparse.c#L196)) finds for the cursor,
+not the line's first word. There are **four** modes plus NONE. There is no
+`SUGG_MODE_LIST`, and no `sysprov.c` — neither has ever existed in this
+tree.
 
-### Argument types — [suggestion.c:379-381](../lib/readline/suggestion.c#L379-L381)
+### Argument types — [suggestion.c:700-702](../lib/readline/suggestion.c#L700-L702)
 
 `SUGG_ARG_NONE` (0) · `SUGG_ARG_DIR` (1) · `SUGG_ARG_FILE` (2). Three, not
 four; there is no `SUGG_ARG_FILE_ONLY`.
 
 What a command "expects" is **data, not code**: `cmd_arg_types[]`
-([suggestion.c:390](../lib/readline/suggestion.c#L390)) maps a name to a
+([suggestion.c:711](../lib/readline/suggestion.c#L711)) maps a name to a
 type; `sugg_arg_type()`
-([suggestion.c:419](../lib/readline/suggestion.c#L419)) is the only lookup.
+([suggestion.c:740](../lib/readline/suggestion.c#L740)) is the only lookup.
 It is the only dispatch table — there is no `cmd_flag_types[]` or
 `cmd_sub_types[]`.
 
@@ -301,17 +371,20 @@ It is the only dispatch table — there is no `cmd_flag_types[]` or
 |---|---|---|
 | `SUGG_MAX_ITEMS` | 128 | [suggestion.h:71](../lib/readline/suggestion.h#L71) |
 | `SUGG_POPUP_VISIBLE` | 8 | [suggestion.h:72](../lib/readline/suggestion.h#L72) |
-| `SUGG_DEBOUNCE_DEFAULT_MS` | 50 | [suggestion.c:886](../lib/readline/suggestion.c#L886) |
-| `SUGG_DEBOUNCE_MAX_MS` | 1000 | [suggestion.c:887](../lib/readline/suggestion.c#L887) |
+| `SUGG_DEBOUNCE_DEFAULT_MS` | 50 | [suggestion.c:1508](../lib/readline/suggestion.c#L1508) |
+| `SUGG_DEBOUNCE_MAX_MS` | 1000 | [suggestion.c:1509](../lib/readline/suggestion.c#L1509) |
 | `SUGG_HIST_SHOW` | 4 | [histmatch.h:25](../lib/readline/histmatch.h#L25) |
 | `SUGG_HIST_MIN_USES` | 3 | [histmatch.h:26](../lib/readline/histmatch.h#L26) |
 | `SUGG_FUZZY_MIN_EXACT` | 5 | [fuzzy.h:32](../lib/readline/fuzzy.h#L32) |
-| `DSR_MAX_FAILURES` | 3 | [popup.c:76](../lib/readline/popup.c#L76) |
+| `SUGG_RANK_MAX_ENTRIES` | 4096 | [ranking.c:58](../lib/readline/ranking.c#L58) |
+| `CTX_MAX_DEPTH` | 16 | [ctxparse.c:45](../lib/readline/ctxparse.c#L45) |
 | `SUGG_CACHE_DEFAULT_ENTRIES` | 256 | [suggcache.h:67](../lib/readline/suggcache.h#L67) |
 | `SUGG_CACHE_DEFAULT_BYTES` | 512 KiB | [suggcache.h:68](../lib/readline/suggcache.h#L68) |
+| `SUGG_CACHE_MAX_OBSERVERS` | 8 | [suggcache.h:157](../lib/readline/suggcache.h#L157) |
+| `SUGG_DB_MAX_OBSERVERS` | 8 | [suggdb.h:91](../lib/readline/suggdb.h#L91) |
 | `SUGG_INDEX_SCAN_MAX` | 32 | [prefixidx.h:74](../lib/readline/prefixidx.h#L74) |
 | `SUGG_INDEX_MAX_REGISTERED` | 128 | [prefixidx.h:79](../lib/readline/prefixidx.h#L79) |
-| `SUGG_WINDOW_MAX_RANK` | 4096 | [resultwin.h:66](../lib/readline/resultwin.h#L66) |
+| `SUGG_WINDOW_MAX_RANK` | 4096 | [resultwin.h:70](../lib/readline/resultwin.h#L70) |
 | `SUGG_PCACHE_MAX_SHARDS` | 512 | [pcache.h:73](../lib/readline/pcache.h#L73) |
 | `SUGG_WATCH_MAX` | 64 | [incremental.h:75](../lib/readline/incremental.h#L75) |
 | `SUGG_LAZY_MAX_NAME` | 256 | [lazydesc.h:64](../lib/readline/lazydesc.h#L64) |
@@ -322,14 +395,15 @@ line appears from its **4th** use. Intended, and covered by tests.
 
 ### Integration points into unmodified shell code
 
-Four upstream tracked files differ from vanilla:
+Five upstream tracked files differ from vanilla:
 
 | File | What was added |
 |---|---|
-| [bashline.c](../bashline.c) | `sugg_initialize()` ([:650](../bashline.c#L650)), matcher seeding ([:663-665](../bashline.c#L663-L665)), and `pkg` aliases ([:678-693](../bashline.c#L678-L693)). **The only touch point in the shell core.** |
-| [lib/readline/Makefile.in](../lib/readline/Makefile.in) | `SUGGOBJ` ([:110-111](../lib/readline/Makefile.in#L110-L111)) — 20 objects — and dependency rules |
+| [bashline.c](../bashline.c) | `bash_sugg_context()` ([:456](../bashline.c#L456)), `bash_define_pkg_aliases()` ([:482](../bashline.c#L482)); in `initialize_readline()`, for interactive shells only: `sugg_register_functions()` ([:595](../bashline.c#L595)), the context hook and `sugg_initialize()` ([:730-731](../bashline.c#L730-L731)), matcher seeding with enabled builtins and reserved words, and the aliases ([:753](../bashline.c#L753)). **The only touch point in the shell core.** |
+| [lib/readline/Makefile.in](../lib/readline/Makefile.in) | `SUGGOBJ` ([:117](../lib/readline/Makefile.in#L117)) — 22 objects — sources, headers and dependency rules |
 | [Makefile.in](../Makefile.in) | `pkgmgr.c`/`.o`, readline source/object lists |
-| [builtins/Makefile.in](../builtins/Makefile.in) | `pkg.def` wiring |
+| [builtins/Makefile.in](../builtins/Makefile.in) | `pkg.def` wiring and `pkg.o` dependency rules |
+| [MANIFEST](../MANIFEST) | the feature's files, so `support/mkclone` copies them |
 
 The parser, command execution and shell semantics are untouched.
 
@@ -337,11 +411,11 @@ The parser, command execution and shell semantics are untouched.
 
 | Variable | Read at | Effect |
 |---|---|---|
-| `BASH_INTELLISENSE` | [suggestion.c:1605](../lib/readline/suggestion.c#L1605) | `0`/`no`/`off` disables the popup |
-| `BASH_INTELLISENSE_DEBOUNCE_MS` | [suggestion.c:896](../lib/readline/suggestion.c#L896) | settle interval; default 50, 0 off, max 1000 |
+| `BASH_INTELLISENSE` | [suggestion.c:2328](../lib/readline/suggestion.c#L2328) | `0`/`no`/`off` disables the popup |
+| `BASH_INTELLISENSE_DEBOUNCE_MS` | [suggestion.c:1518](../lib/readline/suggestion.c#L1518) | settle interval; default 50, 0 off, max 1000 |
 | `BASH_INTELLISENSE_FUZZY` | [fuzzy.c:285](../lib/readline/fuzzy.c#L285) | `0` disables typo matching |
-| `BASH_INTELLISENSE_THEME` | [popup.c:642](../lib/readline/popup.c#L642) | `box` / `flat`; default flat in UTF-8 |
-| `BASH_PKG_ALIASES` | [bashline.c:676](../bashline.c#L676) | `0` suppresses the `pkg` aliases |
+| `BASH_INTELLISENSE_THEME` | [popup.c:753](../lib/readline/popup.c#L753) | `box` / `flat`; default flat in UTF-8, box otherwise |
+| `BASH_PKG_ALIASES` | [bashline.c:498](../bashline.c#L498) | `0` suppresses the `pkg` aliases, whatever `BASH_INTELLISENSE` says |
 
 Read through `sh_get_env_value()` in readline files, `get_string_value()` in
 shell files.
@@ -350,8 +424,8 @@ shell files.
 
 | File | Responsibility |
 |---|---|
-| [pkgmgr.c](../pkgmgr.c) (1230 lines) | backend: manager detection, name resolution, command builders, vendor recipes. **Executes nothing** — every function returns a string |
-| [builtins/pkg.def](../builtins/pkg.def) (683 lines) | the builtin: argument parsing (`-y`, `-n`), the confirmation gate, dispatch. The **only** place a command runs, via `parse_and_execute()` |
+| [pkgmgr.c](../pkgmgr.c) (1281 lines) | backend: manager detection, name resolution, command builders, vendor recipes. **Executes nothing** — every function returns a string |
+| [builtins/pkg.def](../builtins/pkg.def) (756 lines) | the builtin: argument parsing (`-y`, `-n`), the confirmation gate, dispatch. The **only** place a command runs, via `parse_and_execute()` ([:122](../builtins/pkg.def#L122)). `-n` runs nothing, probes included; probes suspend `errexit` and the `ERR` trap |
 | external `ls` | system GNU Coreutils command selected through `PATH`; IntelliSense only suggests it and its curated flags |
 
 Backends: `PKG_APT`, `PKG_DNF`, `PKG_YUM`, `PKG_PACMAN`, `PKG_ZYPPER`,
@@ -366,43 +440,48 @@ Backends: `PKG_APT`, `PKG_DNF`, `PKG_YUM`, `PKG_PACMAN`, `PKG_ZYPPER`,
 One table row. Do not add a branch.
 
 ```c
-/* suggestion.c, cmd_arg_types[] ~line 390 */
+/* suggestion.c, cmd_arg_types[] ~line 711 */
 { "mycmd", SUGG_ARG_DIR },      /* or SUGG_ARG_FILE */
 ```
 
 ### Add a command description or flag hints
 
 Add rows to the tables in [descriptions.c](../lib/readline/descriptions.c).
-Style is enforced: **short imperative phrase, capitalised, no trailing
-period** — "List files", "Change directory". If you do not know what a
-command does, **leave it out** — a blank is correct; invented text is a
-defect.
+Style is enforced by `tables_lint.py`: **short imperative phrase,
+capitalised, no trailing period** — "List files", "Change directory". A
+family prefix must be at least three characters and reachable. If you do
+not know what a command does, **leave it out** — a blank is correct;
+invented text is a defect.
 
 ### Add a new module
 
 1. Create `lib/readline/<name>.c` / `.h` — **flat**.
 2. Add `<name>.o` to `SUGGOBJ`
-   ([lib/readline/Makefile.in:110](../lib/readline/Makefile.in#L110)) and a
-   dependency rule.
-3. Add the source and header to the readline lists in
-   [Makefile.in](../Makefile.in).
-4. `./config.status lib/readline/Makefile && ./config.status Makefile`
-5. Add its sources to the right variable in
+   ([lib/readline/Makefile.in:117](../lib/readline/Makefile.in#L117)), the
+   source and header to `CSOURCES`/`HSOURCES`, and a dependency rule.
+3. Add the source and header to `READLINE_SOURCE` in
+   [Makefile.in](../Makefile.in) — that list is what triggers the readline
+   sub-make, so a file missing from it never relinks `bash`.
+4. Add both files to [MANIFEST](../MANIFEST).
+5. `./config.status lib/readline/Makefile && ./config.status Makefile`
+6. Add its sources to the right variable in
    [tests/intellisense/run.sh](../tests/intellisense/run.sh) — the shared
    one, not a new per-suite list.
-6. `make`
+7. `make`
 
-Skipping step 4 produces an `undefined reference` for a file you know you
+Skipping step 5 produces an `undefined reference` for a file you know you
 added.
 
 ### Debug a popup rendering problem
 
 * Capture the byte stream with the pty harness; do not eyeball a terminal.
-* Every frame starts with `\x1b[6n`; count them to count draws.
+* Count frames by the `FRAME` sequence; inspect the screen through
+  `vtscreen.py` (`t.screen.dump()`).
 * The frame must be a clean rectangle: one width for every row, never wider
   than the terminal. Erase stale rows when the frame moves or shrinks.
-* Bytes read while waiting for a DSR reply must be pushed back with
-  `rl_stuff_char`.
+* The popup is erased from `sugg_deprep_hook`
+  ([suggestion.c:1422](../lib/readline/suggestion.c#L1422)), which runs
+  however a line ends.
 
 ---
 
@@ -413,10 +492,13 @@ exit — nothing about what the user types is ever written. `pcache.c` is the
 one exception and persists *discovered* data only (command names,
 normalized descriptions, option tables) under
 `$XDG_CACHE_HOME/bash-intellisense`. It is never authoritative: everything
-can be rebuilt from the providers, it is validated on load against a schema
-version, a source identity and a checksum, anything failing validation is
-deleted rather than repaired, writes are atomic via `rename`, and the
-directory is created lazily so startup does no I/O.
+can be rebuilt from the providers, and it is validated on load against a
+schema version, a source identity and a checksum. A damaged shard is
+deleted rather than repaired; an intact one written for another `$PATH`,
+binary or build is left alone. Writes go to an exclusive temporary file and
+are renamed into place; the directory must be a real directory owned by the
+user and writable by nobody else; it is created lazily so startup does no
+I/O; and any failure means "not cached".
 
 **Lazy descriptions.** `sugg_lazy_peek` answers only from what is already
 stored and **never** resolves, forks or blocks — it is the one a drawing
@@ -431,35 +513,37 @@ expensive answer in the system would be re-derived on every keystroke.
 
 Recorded so nobody rediscovers them.
 
-1. **Stale comment at [popup.c:591](../lib/readline/popup.c#L591)** — says
-   `0 = emoji (default)`, but `icon_set()` returns `ICONS_NERD` when the
-   variable is unset. The code is right; the comment is wrong.
-2. **Popup width can grow while scrolling, in principle.** Descriptions are
-   resolved lazily for the visible window only. Not reproduced across five
-   prefixes; resolving all 128 candidates up front would cost a linear scan
-   of the description table per keystroke.
-3. **Root `Makefile.in` omits `descriptions.c` and `fuzzy.c`** from
-   `READLINE_SOURCE`. All 11 Phase 2–7 modules *are* listed. The build works
-   because `SUGGOBJ` is what compiles; this affects `make dist`/`make tags`
-   only.
-4. **`sugg_rank_line_uses` and `sugg_hist_mark_session_start` are dead** but
+1. **`sugg_rank_line_uses` and `sugg_hist_mark_session_start` are dead** but
    deliberately kept — the first is half of a documented public pair, the
    second is an intentional no-op stub with a comment saying so.
-5. **`OLD_CHAT_CONTEXT.md` is a `[CHAT]`-tagged transcript**, not an
+2. **`OLD_CHAT_CONTEXT.md` is a `[CHAT]`-tagged transcript**, not an
    inventory. Its module table still lists `cheats.c`. Read it for
    rationale; do not read it as current state, and do not rewrite it.
+3. **Ranking still learns the line's first word**
+   (`note_command_line`, [suggestion.c:1274](../lib/readline/suggestion.c#L1274)):
+   `sudo apt update` counts as a use of `sudo`. Suggestions follow the
+   command under the cursor; only frequency ranking is affected.
+4. **`pkg` probes and commands run in the caller's shell**, with its
+   aliases and functions. Separate processes would be a larger change.
+5. **Integration of §5.2 has open design questions**: a live prefix index
+   mirrors every database add with a `memmove`, so a bulk reload is
+   O(n²) and needs a reload protocol; `pcache.c` and `lazydesc.c` need a
+   point between commands, outside redisplay, at which to write and
+   resolve; and concurrent `pcache` writers lose updates (the later rename
+   wins), which a cache can afford.
 
 ---
 
 ## 9. Definition of done
 
-- [ ] Change is confined to the isolated modules, or to one of the four
+- [ ] Change is confined to the isolated modules, or to one of the five
       permitted upstream files with a stated reason.
 - [ ] `make` is clean — no new warnings.
-- [ ] `sh tests/intellisense/run.sh` — all 11 suites pass. Timing-sensitive
+- [ ] `sh tests/intellisense/run.sh` — every suite passes. Timing-sensitive
       changes run 3+ times.
 - [ ] Sanitized suites pass (`run.sh` does this automatically).
-- [ ] `cd tests && sh run-all` — exit 0, zero diffs.
+- [ ] Upstream suite (`cd tests && sh run-all`) shows no new diffs against
+      a build without the change.
 - [ ] `./bash -c 'echo $((6*7))'` → `42`, nothing else.
 - [ ] `BASH_INTELLISENSE=0 ./bash -i` still works.
 - [ ] `./bash -ic 'type pkg; type -a ls'` → `pkg` is a builtin and `ls` is external.
@@ -472,6 +556,7 @@ Recorded so nobody rediscovers them.
       file updated **in the same session**.
 - [ ] New durable fact or decision → recorded in [MEMORY.md](MEMORY.md).
 - [ ] Nothing new was `git add`ed that is a build artifact.
+- [ ] CI is green on the pushed branch.
 
 ---
 
@@ -493,5 +578,7 @@ Recorded so nobody rediscovers them.
   non-obvious decision prevents.
 * **Report honestly.** If tests fail, say so and show the output. If a step
   was skipped, say which.
-* **`grep` here is `ugrep`** — a pattern starting with `-` needs
-  `grep -e`, and `-E` is stricter about unescaped parentheses.
+* **`grep` differs between machines** — the original development machine
+  has `ugrep` (a pattern starting with `-` needs `grep -e`, and `-E` is
+  stricter about unescaped parentheses); cloud containers have GNU grep.
+  Write patterns that work in both.

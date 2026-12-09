@@ -17,100 +17,97 @@ and their reasons, traps already paid for, and open threads.
 * Newest verification wins. Re-verify anything older than a few sessions
   before acting on it.
 
-Last full verification pass: **2026-08-16**.
+Last full verification pass: **2026-12-09**.
 
 ---
 
 ## 0 — Read this first
 
-Two things a new session gets wrong most often:
+Three things a new session gets wrong most often:
 
 1. **Eleven modules have no callers on purpose.** The Phase 2–7 data,
    cache, index and efficiency layers are built, tested and compiled into
    `libreadline.a`, but nothing in `suggestion.c` calls them yet. That is
    the planned state, not dead code. See **W** below before deleting
    anything.
-2. **Root `CLAUDE.md` and `.claude/CLAUDE.md` are now both accurate**
-   (as of 2026-08-16). They were badly divergent for several sessions;
-   that is fixed. `OLD_CHAT_CONTEXT.md` is a *transcript*, not a
-   description of the tree — see X3.
+2. **A fresh clone is not built.** Build products stopped being tracked in
+   `698dddc`; run `./configure && make` before anything that needs
+   `./bash` (S2, D1).
+3. **`OLD_CHAT_CONTEXT.md` is a transcript**, not a description of the
+   tree — see X3. Root `CLAUDE.md`, `.claude/CLAUDE.md` and
+   `README.INTELLISENSE` were all re-verified against the code on
+   2026-12-09.
 
 ---
 
 ## S — State of the checkout
 
-**S1. Branch and history.** *(verified 2026-08-16)*
-Branch `dev-bhuvanesh`; only branch, no remotes. Working tree clean.
-Commits, newest first:
+**S1. History.** *(verified 2026-12-09)*
+`origin` is GitHub `dev-bhuvanesh/bash-intelligence`. `005ba84` already
+contained the whole Phase-0 feature (popup engine, matcher, cache, ranking,
+descriptions, and `pkg`). `698dddc` onwards is the December 2026
+architecture-audit remediation; each commit message records the defect it
+fixes, how it was reproduced and what was measured.
 
-```
-bb886ac readme update
-ca9b3fa code cleand up
-c6cf73a Added the efficiency madules
-5996630 Added the data structure
-7ec2c1c Add scroll bar in popup
-7358f9c Add .claude and memory.md files
-005ba84 BASE: Bash 5.3 project
-```
+**S2. Nothing generated is tracked.** *(verified 2026-12-09)*
+`698dddc` untracked 273 configure and make products and added a
+`.gitignore`. They recorded the original machine's absolute build directory
+(`/home/pr/bash-5.3`), so an in-place `make` in any other clone failed
+before compiling anything. Upstream-distributed generated files that
+`MANIFEST` lists (`configure`, `y.tab.c`, `y.tab.h`, `parser-built`) stay
+tracked, as does the `.termlib/libtinfo.so` shim. *Consequence for anyone
+pulling it:* the untracked files disappear from their working tree, so they
+must reconfigure (D1) and rebuild.
 
-`005ba84` already contained the whole Phase-0 feature (popup engine,
-matcher, cache, ranking, descriptions, and `pkg`). Everything from
-`7ec2c1c` onward was added in sessions with me.
+**S3. Module layout is flat in `lib/readline/`.** *(verified 2026-12-09)*
+There is no `intellisense/` subdirectory. `SUGGOBJ`
+(`lib/readline/Makefile.in:117-118`) lists 22 objects, flat: 11 active,
+11 unwired.
 
-**S2. The tree IS configured and built.** *(verified 2026-08-16)*
-`config.status`, `Makefile`, `config.h`, `./bash` and
-`lib/readline/libreadline.a` all present; `.termlib/libtinfo.so` exists.
-*This reverses the old S2, which said the tree was unconfigured.* It was
-bootstrapped on 2026-08-15 with the terminfo `LDFLAGS` (D1).
-
-**S3. Module layout is flat in `lib/readline/`.** *(verified 2026-08-16)*
-There is no `intellisense/` subdirectory — an empty one existed and was
-removed in the 2026-08-15 cleanup. `SUGGOBJ`
-(`lib/readline/Makefile.in:110-111`) lists 20 objects, flat.
-
-**S4. Build artifacts are committed.** *(verified 2026-08-16)*
-`7ec2c1c` swept ~243 build artifacts into git — `bash`, `libreadline.a`,
-`*.o`, generated `Makefile`s, `config.log`, `y.tab.o`. `.git` is ~29 MB.
-*Consequence:* every rebuild shows a dozen binaries as modified, and
-`git status` is permanently noisy. Flagged to the owner three times; not
-acted on, because removing them is a destructive git operation on their
-commits. Fix when asked: `git rm --cached` plus a `.gitignore`.
+**S4. Five upstream files differ from vanilla.** *(verified 2026-12-09)*
+`bashline.c`, `Makefile.in`, `builtins/Makefile.in`,
+`lib/readline/Makefile.in` and, since `2c18b7c`, `MANIFEST` (without the
+feature's files a `support/mkclone` tree could not build).
 
 ---
 
 ## W — What is wired, what is not, what is gone
 
 **This section is the one that prevents accidental deletion.**
-*(verified 2026-08-16 by `nm --undefined-only suggestion.o popup.o` for
-callers, and by checking each module's symbols against the `bash`
-binary.)*
+*(verified 2026-12-09 by `nm --undefined-only suggestion.o popup.o` for
+callers, and by checking unwired symbols against the `bash` binary.)*
 
-### W1. ACTIVE — 9 modules, in the live keystroke path
+### W1. ACTIVE — 11 modules, in the live keystroke path
 
 | Module | Lines (c+h) | Role |
 |---|---|---|
-| `suggestion` | 1632+93 | engine, redisplay hook, modes, bindings, debounce, preview |
-| `popup` | 1320+58 | renderer, layout, scrollbar, DSR round trip |
-| `descriptions` | 2952+95 | 2504 curated rows: commands, families, popularity, flags |
-| `matcher` | 499+58 | `$PATH` trie |
+| `suggestion` | 2417+112 | engine, redisplay hook, modes, bindings, debounce, preview, per-line lifecycle |
+| `descriptions` | 3146+95 | 2,256 command rows, 90 families, popularity, 28 flag tables, sorted indexes |
+| `popup` | 1356+75 | renderer, layout, scrollbar, escaping; no terminal queries |
+| `matcher` | 577+66 | `$PATH` trie with per-directory stamps |
+| `ranking` | 405+66 | frequency/recency, RAM only, bounded |
+| `cache` | 374+60 | directory cache keyed by device/inode + result LRU |
 | `fuzzy` | 372+48 | typo-tolerant fallback |
-| `cache` | 354+57 | directory cache + result LRU |
-| `ranking` | 330+59 | frequency/recency, RAM only |
+| `ctxparse` | 357+50 | which command the cursor is in |
 | `fileicons` | 196+32 | extension → type class for file suggestions |
+| `dirstamp` | 94+77 | directory stamps, used by `cache` and `matcher` |
 | `histmatch` | 64+41 | promoted lines, read out of `ranking` |
 
-Symbols `suggestion.o`/`popup.o` actually import: `sugg_matcher_*`,
-`sugg_dircache_get`, `sugg_lru_get/put`, `sugg_rank_*`, `sugg_hist_*`,
-`sugg_fuzzy_lookup`, `sugg_file_icon`, `sugg_desc_flag_list`,
-`sugg_flag_description`, `sugg_cmd_description`, `sugg_universal_flag*`,
-`sugg_cmd_is_noise`, `sugg_popup_*`.
+Symbols `suggestion.o`/`popup.o` import from the feature:
+`sugg_matcher_{add,generation,known,lookup,revalidate}`,
+`sugg_dircache_get`, `sugg_lru_{get,put,flush}`,
+`sugg_rank_{note_line,note_use,sort,stats}`, `sugg_hist_lookup`,
+`sugg_hist_mark_session_start`, `sugg_fuzzy_lookup`, `sugg_file_icon`,
+`sugg_parse_context`, `sugg_desc_flag_list`, `sugg_flag_description`,
+`sugg_cmd_description`, `sugg_cmd_is_noise`, `sugg_universal_flag*`,
+`sugg_popup_*`.
 
 ### W2. UNWIRED — 11 modules, built and tested, nothing calls them
 
 `suggmodel` (273+157), `dbversion` (82+76), `datastore` (521+161),
-`suggdb` (422+172), `suggcache` (696+231), `pcache` (966+207),
-`prefixidx` (807+223), `incremental` (883+220), `strpool` (274+87),
-`lazydesc` (407+122), `resultwin` (258+113).
+`suggdb` (485+183), `suggcache` (742+241), `pcache` (1215+236),
+`prefixidx` (808+227), `incremental` (920+227), `strpool` (274+87),
+`lazydesc` (407+122), `resultwin` (321+117).
 
 > **Zero callers is the expected state.** Every one of these is in
 > `libreadline.a` and **none has a symbol in the `bash` binary** — that
@@ -123,22 +120,18 @@ Exception worth knowing: `suggmodel.c` **is** wired into the others —
 `strpool` is called by `suggmodel`, which every unwired layer uses. They
 are internally connected; they are just not connected to the shell.
 
-### W3. REMOVED permanently *(2026-08-15 cleanup)*
+### W3. REMOVED permanently
 
-* `cheats.c` / `cheats.h` — separate cheat-sheet table, superseded by the
-  flag tables in `descriptions.c`. Proven dead: the only apparent outside
-  reference was a *comment* in `descriptions.h`.
-* ~320 lines of `whatis(1)` machinery in `descriptions.c` —
-  `run_whatis()`, `sugg_live_cmd_description()`, `sanitize_and_truncate()`,
-  the live cache, the spawn-gap throttle, `sugg_live_lookup_reset()` and
-  its two no-op call sites. GCC proved the chain unreachable.
+* `cheats.c` / `cheats.h` *(2026-08-15)* — separate cheat-sheet table,
+  superseded by the flag tables in `descriptions.c`.
+* ~320 lines of `whatis(1)` machinery in `descriptions.c` *(2026-08-15)*.
   **It contained a live `fork`/`execlp`** that would have violated D2 the
-  moment anyone wired it back up; removing it removed the hazard, not
-  just the bytes.
-* `SUGG_HIST_SCAN` — a constant referenced only by a stale comment.
-* The empty `lib/readline/intellisense/` directory.
-* Popup icons — `popup.c:1138` pins `iconw = 0`. The icon tables remain
-  part of the renderer, but no command-listing builtin uses them.
+  moment anyone wired it back up.
+* The DSR (`ESC[6n`) cursor-position round trip and `DSR_MAX_FAILURES`
+  *(2026-12, `45ff5fd`)* — see D5.
+* `SUGG_HIST_SCAN`, the empty `lib/readline/intellisense/` directory.
+* Popup icons — `popup.c:1255` pins `iconw = 0`. The icon tables remain
+  part of the renderer, but no layout reserves an icon column.
 
 ---
 
@@ -146,22 +139,26 @@ are internally connected; they are just not connected to the shell.
 
 These look arbitrary until you know what went wrong.
 
-**D1. Link against system terminfo via `.termlib/`.** *(still current)*
-No terminfo `-dev` symlink on this machine, only runtime `libtinfo.so.6`.
-A bare `./configure` falls back to bundled `lib/termcap/libtermcap.a`
-("using gnutermcap"), which reads a nonexistent `/etc/termcap`; `tgetent`
-fails, readline force-disables bracketed paste, bash never emits
-`ESC[?2004h`, and **every pasted newline executes as a real Enter**.
-`./config.status --recheck` is safe (replays stored `LDFLAGS`); a bare
-`./configure` is not. Verify with `./bash -i` emitting `ESC[?2004h`.
+**D1. Terminfo must be found by configure.** *(still current, 2026-12-09)*
+On the original machine there is no terminfo `-dev` symlink, only runtime
+`libtinfo.so.6`. A bare `./configure` falls back to bundled
+`lib/termcap/libtermcap.a` ("using gnutermcap"), which reads a nonexistent
+`/etc/termcap`; `tgetent` fails, readline force-disables bracketed paste,
+bash never emits `ESC[?2004h`, and **every pasted newline executes as a
+real Enter**. Fix there: `./configure LDFLAGS="-L$PWD/.termlib"`.
+Cloud containers have `libtermcap.so` → `libtinfo.so` and CI installs
+`libncurses-dev`, so plain `./configure` works ("using libtermcap"). The
+pty suite now fails on a gnutermcap build ("paste: the first prompt asks
+the terminal to frame pastes"); the older paste checks framed the paste
+themselves and passed on such a build.
 
 **D2. Never spawn a subprocess during redraw.**
-Caused a long-running terminal-corruption bug. The 2504 curated rows in
+Caused a long-running terminal-corruption bug. The curated rows in
 `descriptions.c` exist precisely so the redraw path needs no external
 process. This is why the `whatis` machinery was abandoned and then
 deleted (W3), and why `lazydesc` splits `peek` from `resolve` (D9).
 
-**D3. Ranking and history are never persisted.** *(amended 2026-08-15)*
+**D3. Ranking and history are never persisted.** *(amended 2026-12-09)*
 RAM only, session-scoped, gone on exit.
 
 The rule used to read "nothing is persisted to disk". That was accurate
@@ -175,32 +172,40 @@ The exception is bounded: `pcache.c` writes *discovered data* — command
 names, normalized descriptions, option tables — under
 `$XDG_CACHE_HOME/bash-intellisense`. Never anything about the user's
 typing. Never the source of truth; validated on load against schema
-version, source identity and checksum; whatever fails validation is
-deleted; writes atomic via `rename`; directory created lazily so startup
-does no I/O. **The live constraint is "do not persist ranking or
-history" — do not widen it back.**
+version, source identity and checksum. Since `900691b`: only *damaged*
+shards are deleted (an intact shard for another `$PATH`, binary or build is
+left alone — deleting those made two shells with different `$PATH`s destroy
+each other's cache); every write uses its own `O_EXCL` dot-named temporary
+(a fixed name let a planted link be followed and truncated); the directory
+must be a real, user-owned, not group/other-writable directory; the sweep
+removes only names pcache writes. **The live constraint is "do not persist
+ranking or history" — do not widen it back.**
 
-**D4. `_rl_input_available()` is not a poll.**
+**D4. `_rl_input_available()` is not a poll.** *(still current)*
 It waits up to `_keyboard_input_timeout` (100 ms) because it disambiguates
 escape sequences. Using it as a pending-input test **silently tripled the
-debounce interval**. Use `select()` with your own timeout, and
-`_rl_pushed_input_available()` for readline's pushback queue.
+debounce interval** — and the code was found still doing so in December
+2026 (key-to-frame 151 ms at a 50 ms setting). `debounce_defer_p()` now
+checks `rl_pending_input`, `_rl_pushed_input_available()` and
+`_rl_input_queued(0)` (`suggestion.c:1572-1573`), and keyboard macros skip
+the debounce entirely (a 38-key macro took 5.62 s).
 
-**D5. A single DSR timeout must not be fatal.**
-`DSR_MAX_FAILURES` (3, `popup.c:76`) consecutive failures before the popup
-disables itself for the session.
+**D5. The renderer never queries the terminal.** *(2026-12, replaces the
+old DSR rule)* Every frame and every clear used to send `ESC[6n` and wait
+for the reply: a late reply was typed into the edit line, and ten Down
+presses took 1.4 s over a 150 ms link. Frames are now placed relative to
+the rows readline itself drew. Do not reintroduce a terminal query.
 
 **D6. `Term.pump()` cannot space keystrokes in the pty tests.**
-Its inner `select` has 50 ms granularity, so `pump(0.008)` really sleeps up
-to 50 ms and "fast typing" lands exactly on the debounce boundary. Sleep
-for the gap and drain non-blocking (`type_spaced`). Run timing tests 3+
-times.
+Its inner `select` has 20 ms granularity, so a short pump really sleeps
+longer and "fast typing" lands on the debounce boundary. Sleep for the gap
+and drain non-blocking (`type_spaced`). Run timing tests 3+ times.
 
 **D7. Several tests were correctly fixed rather than the code.**
 Once arrows began previewing inline, tests that cleared the capture buffer
 *between* Down and RETURN were looking in the wrong frame.
 
-**D8. The popup renders no icons.** `popup.c:1138`, `iconw = 0`.
+**D8. The popup renders no icons.** `popup.c:1255`, `iconw = 0`.
 
 **D9. `lazydesc` splits peek from resolve.** `sugg_lazy_peek` answers only
 from what is stored and **never** resolves, forks or blocks — it is the
@@ -213,11 +218,13 @@ forever.
 **D10. Ownership is enforced by the owner, not by callers.**
 The prefix index holds borrowed `const sugg_entry_t *`. Relying on callers
 to detach before removing did not work — the order is invisible at the
-call site and getting it wrong is a use-after-free, which is exactly what
-the first code written against that contract did. So `suggdb` announces
+call site and getting it wrong is a use-after-free. So `suggdb` announces
 `SUGG_DB_ADDED` / `REMOVING` / `CLEARING` and the index detaches from the
-announcement. `suggcache` does the same for evictions. **There is no
-ordering left for a caller to get wrong.**
+announcement; `suggcache` does the same for evictions. *(amended
+2026-12-09)* The index listens through **observer lists**
+(`sugg_db_add_observer`, `sugg_cache_add_evict_observer`), not the single
+hook slot: any later `sugg_db_set_event_hook` call used to detach it
+silently, and the next removal was a heap-use-after-free under ASan.
 
 **D11. Interning covers `desc` and `parent`, not `name`.**
 That is where the repetition is (measured: ~64% of string bytes in a
@@ -225,22 +232,43 @@ realistic option+directory workload were repeats). `name` is near-unique
 *and* is the key everything hashes and sorts on, so interning it would add
 a hash to the hot path for no gain.
 
+**D12. A line is learned only once the shell has kept it.** *(2026-12)*
+The engine used to learn every RETURN, so a command typed with a leading
+space to keep it out of history — a password on a command line — came back
+as a suggestion. `history_settle()` (`suggestion.c:1354`) learns a line only
+if the shell's history list grew by it (or folded it into a duplicate).
+
+**D13. Fall-throughs run the key's previous binding.** *(2026-12)*
+They used to be hard-coded stock functions, which silently overrode the
+user's inputrc bindings for the arrows, TAB, RETURN, space and Backspace.
+The engine now captures what each key did before it bound it, and its
+commands are named (`intellisense-*`) so they can be bound in turn. A bare
+ESC is never bound: in vi mode binding it made insert mode inescapable.
+
+**D14. "The command" is the one under the cursor.** *(2026-12, `bf01ea1`)*
+The engine took the line's first word, so `cat x | grep -` offered cat's
+flags and a quoted commit message got git subcommands. `ctxparse.c` is a
+heuristic over the typed text, not the shell's parser; when unsure it
+answers "nothing" rather than guess.
+
 ---
 
 ## X — Documentation status
 
 **X1. Root `CLAUDE.md` and `.claude/CLAUDE.md` are accurate.**
-*(rewritten 2026-08-16)* The long-standing divergence — `sysprov.c`,
-`SUGG_MODE_LIST`, five modes, `SUGG_ARG_FILE_ONLY`, three dispatch tables,
-the `intellisense/` layout, "already configured" — is gone. Those things
-never existed in this tree; they were carried over from a different or
-aspirational state. **If you find yourself looking for `sysprov.c`, stop:
-it has never existed here.**
+*(re-verified 2026-12-09)* Earlier versions described things that never
+existed here (`sysprov.c`, `SUGG_MODE_LIST`, `SUGG_ARG_FILE_ONLY`, three
+dispatch tables, an `intellisense/` layout). **If you find yourself looking
+for `sysprov.c`, stop: it has never existed here.** The December audit
+found the August rewrite had drifted again within weeks (anchors ~270
+lines off, invariants the code violated), which is why each now carries a
+verification date.
 
-**X2. `README.INTELLISENSE` is accurate.** *(rewritten 2026-08-16)* It
-now documents active vs. unwired vs. removed, the persistent-cache
-exception, and the lazy-peek rule. Its one mention of `cheats.c` is
-deliberate — it sits in the "removed permanently" section.
+**X2. `README.INTELLISENSE` is accurate.** *(re-verified 2026-12-09)* It
+documents active vs. unwired vs. removed, the persistent-cache exception,
+the lazy-peek rule, the named key commands and the context rules. Its one
+mention of `cheats.c` is deliberate — it sits in the "removed permanently"
+section.
 
 **X3. `OLD_CHAT_CONTEXT.md` is a transcript, not a description.**
 Every line is prefixed `[CHAT]`, marking it as what a prior conversation
@@ -251,41 +279,48 @@ falsifies the record. Read it for rationale, never as an inventory.
 
 ---
 
-## E — Environment quirks of this machine
+## E — Environment quirks
 
-**E1. `grep` is `ugrep`.** A pattern beginning with `-` is parsed as an
-option. Use `grep -e "->icon"`. It is also stricter about unescaped
-parentheses in `-E` patterns than GNU grep.
+**E1. `grep` differs.** The original machine has `ugrep`: a pattern
+beginning with `-` is parsed as an option (use `grep -e "->icon"`), and it
+is stricter about unescaped parentheses in `-E` patterns. Cloud containers
+have GNU grep 3.11.
 
-**E2. No terminfo `-dev` package.** Root cause of D1. Clean fix if ever
-wanted: `sudo apt install libncurses-dev`.
+**E2. No terminfo `-dev` package on the original machine.** Root cause of
+D1. Clean fix if ever wanted: `sudo apt install libncurses-dev`.
 
-**E3. No `valgrind`.** Memory verification is ASan + UBSan, which
-`run.sh` invokes automatically for the lifetime and efficiency suites.
+**E3. Sanitizers are the memory check.** The original machine has no
+`valgrind`; `run.sh` runs ASan + UBSan for the lifetime and efficiency
+suites everywhere. (Cloud containers do have `valgrind`.)
 
-**E4. Build cruft is committed, not ignored.** See S4. Do not tidy it as
-a courtesy; do not `git add` more of it.
+**E4. Running as root changes some checks.** In containers the suites run
+as root, where a 0500 directory does not stop writes: `pcache_test.c` skips
+its read-only-directory check and adds ownership checks instead, and says
+so. Counts happen to come out equal (131 both as root here and as the
+`runner` user in CI).
 
 ---
 
 ## T — Tests
 
-**T1. `sh tests/intellisense/run.sh` runs 11 suites, 1,105 assertions.**
-*(verified 2026-08-16)*
+**T1. `sh tests/intellisense/run.sh` runs 12 suites — 14 runs with the
+two sanitizer passes — 1,366 assertions.** *(verified 2026-12-09, locally
+and in CI run `48278529395`)*
 
-| Suite | Count | Covers |
-|---|---|---|
-| `datalayer_test.c` | 149 | model, store, databases, versioning |
-| `incremental_test.c` | 140 | detection, targeting, consistency |
-| `efficiency_test.c` | 130 | dedup, lazy, bounded retrieval |
-| `integration_pty.py` | 120 | live shell over a pty |
-| `pcache_test.c` | 101 | on-disk storage, validation, atomicity |
-| `cache_test.c` | 89 | lookup, metadata, size, eviction |
-| `prefixidx_test.c` | 83 | command/option/directory indexes |
-| `lifetime_test.c` | 60 | ownership, use-after-free |
-| `unit_bench.c` | 43 | matcher, dircache, LRU, ranking, fuzzy |
-
-Plus sanitized re-runs of `lifetime` and `efficiency` (60 + 130 again).
+| Suite | Count |
+|---|---|
+| `integration_pty.py` | 175 |
+| `incremental_test.c` | 155 |
+| `datalayer_test.c` | 149 |
+| `efficiency_test.c` | 132 (+132 sanitized) |
+| `pcache_test.c` | 131 |
+| `cache_test.c` | 89 |
+| `unit_bench.c` | 88 |
+| `prefixidx_test.c` | 83 |
+| `lifetime_test.c` | 75 (+75 sanitized) |
+| `pkgmgr_test.c` | 45 |
+| `pkg_builtin_test.py` | 23 |
+| `tables_lint.py` | 14 |
 
 **T2. `run.sh` has ONE shared source list.** `DATA_SRC` plus per-layer
 additions. It used to have seven duplicated lists, and that duplication
@@ -293,27 +328,42 @@ caused two build breaks in one session (a doubled `strpool.c`, then a
 missing one) — both surfacing as link errors in an *unrelated* suite.
 Do not reintroduce per-suite lists.
 
-**T3. The pty harness fakes a terminal**, answering `ESC[6n` with a
-synthetic `ESC[row;colR`. Count popup redraws by counting DSR probes.
+**T3. The pty harness models the screen** (`vtscreen.py`) and no longer
+answers `ESC[6n`; it records whether one was ever sent and asserts none
+was. Count popup redraws by counting the `FRAME` sequence.
 
-**T4. `unit_bench.c` covers only the Phase-0 data modules.**
-`suggestion.c` and `popup.c` are exercised only through the pty suite —
-weight manual checking accordingly when changing them.
+**T4. `unit_bench.c` covers the Phase-0 data modules, `dirstamp` and
+`ctxparse`.** `suggestion.c` and `popup.c` are exercised only through the
+pty suite — weight manual checking accordingly when changing them.
+
+**T5. `run.sh` used to stop at the first failure.** It ran under `set -e`,
+so in cloud containers (where a few checks failed for environmental
+reasons) every later suite went unreported. It now runs everything, in a
+private `mktemp -d` directory, and summarizes.
 
 ---
 
-## M — Measurements *(2026-08-16, this machine)*
+## M — Measurements *(2026-12-09, cloud container)*
 
-Phase-0 path:
+Phase-0 path (`unit_bench.c`):
 ```
-trie build, 50,000 executables    ~97 ms   (first keystroke)
-steady-state lookup               ~3.2 µs
-directory-cache hit               ~1.4 µs  (one stat(2))
-LRU result-cache hit              ~29 ns
-trie memory, 50,000 names         ~1.13 MiB, 582 mallocs
+trie build, 50,000 executables    ~50-60 ms (first keystroke)
+steady-state lookup               ~2.3 µs
+directory-cache hit               ~0.3 µs  (one stat(2))
+LRU result-cache hit              ~33 ns
+description lookup                ~70 ns   (was 1,897 ns before the index)
+context of a 119-byte line        ~0.3-0.5 µs
+trie memory, 50,000 names         ~1.13 MiB
 ```
 
-Unwired layers (their own suites report these):
+The August figures (~97 ms, ~3.2 µs, ~1.4 µs, ~29 ns) were taken on the
+original machine; compare like with like.
+
+Ranking scan per keystroke, by distinct lines run (`7f931d6`):
+1,000 → 1.9 µs; 20,000 → 12.3 µs (was 115 µs); 100,000 → 14.9 µs
+(was 1,164 µs).
+
+Unwired layers (their own suites report these, August figures):
 ```
 prefix index, 20,000 entries      ~120 ns lookup vs ~356 µs linear scan
 index memory                      8-13 bytes/entry (pointers, not copies)
@@ -334,25 +384,35 @@ inventory, and root `CLAUDE.md` points sessions at it for rationale.
 Owner's call: leave as an accurate transcript, or add a dated footnote
 that `cheats.c` was since removed. **Do not silently rewrite it.**
 
-**O2. Root `Makefile.in` omits `descriptions.c` and `fuzzy.c` from
-`READLINE_SOURCE`.** *(verified 2026-08-16)* All 11 Phase 2–7 modules
-*are* listed; only those two Phase-0 files are missing. The build works
-because `SUGGOBJ` in `lib/readline/Makefile.in` is what compiles, and the
-top level reaches `libreadline.a` through `$(LIBDEP)`. A consistency
-defect affecting `make dist`/`make tags`, not a breakage.
+**O2. Closed 2026-12-09.** `descriptions.c` and `fuzzy.c` were missing
+from `READLINE_SOURCE`; fixed in `2af6b2e`. The old note called it a
+`make dist` defect only — wrong: that list triggers the readline sub-make,
+so editing those files did not relink `bash`.
 
 **O3. Two genuinely dead items left in wired modules.**
-`sugg_rank_line_uses` (`ranking.c`) — zero callers; the promotion path
+`sugg_rank_line_uses` (`ranking.c:258`) — zero callers; the promotion path
 reads `freq` directly through `sugg_rank_lines`. It is half of a
 documented public pair with `sugg_rank_note_line`.
-`sugg_hist_mark_session_start` — an empty function with one call site and
-a comment saying it deliberately does nothing.
-Both reported and deliberately not removed: deleting half a public API, or
-an intentional stub, is worse than the ~20 dead lines. Revisit only if the
+`sugg_hist_mark_session_start` (`histmatch.c:45`) — an empty function with
+one call site and a comment saying it deliberately does nothing.
+Both deliberately not removed: deleting half a public API, or an
+intentional stub, is worse than the ~20 dead lines. Revisit only if the
 owner asks.
 
 **O4. Integration has not started.** Nothing connects W2 to
-`suggestion.c`. That phase is the first with real regression risk — the
-five previous phases could not break the shell, because nothing called
-them. When it happens, the request→memcache→pcache→index→provider flow has
-to work inside a redisplay hook, under D2 and D4.
+`suggestion.c`. That phase is the first with real regression risk. Open
+design questions: a live prefix index mirrors each database add with a
+`memmove`, so a bulk reload is O(n²) and needs a reload protocol; `pcache`
+and `lazydesc` need a point between commands, outside redisplay, to write
+and resolve (D2, D9); concurrent `pcache` writers lose updates (the later
+rename wins), accepted for a cache.
+
+**O5. Ranking still learns the line's first word.** *(opened 2026-12-09)*
+`note_command_line` (`suggestion.c:1274`) counts `sudo apt update` as a use
+of `sudo`. Suggestions follow the cursor's command (D14); only frequency
+ranking is affected.
+
+**O6. `pkg` runs probes and commands in the caller's shell.** *(opened
+2026-12-09)* Aliases and functions apply to them. Running them as separate
+processes, or moving `pkg` out of the shell binary, was judged too large
+for the remediation.
