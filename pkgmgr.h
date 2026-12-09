@@ -59,10 +59,16 @@ extern char *pkg_resolve_name (const char *user_name, pkg_backend_t b);
 /* Non-zero when USER_NAME matched an entry in the built-in table. */
 extern int pkg_name_is_known (const char *user_name);
 
+/* Whether the commands built from here on pass the package manager's
+   own assume-yes option (pkg -y).  Off by default, so the package
+   manager shows its transaction and asks before changing anything. */
+extern void pkg_set_assume_yes (int on);
+
 /* Build the shell command for an operation on package PKG with
    backend B.  Returns a malloc'd string the caller owns, or NULL when
-   the backend has no command for that operation.  QUIET_QUERY builds
-   a silent "is it installed?" test whose exit status is the answer. */
+   the backend has no command for that operation.
+   pkg_cmd_installed_query builds a silent "is it installed?" test
+   whose exit status is the answer. */
 extern char *pkg_cmd_install (pkg_backend_t b, const char *pkg);
 extern char *pkg_cmd_update (pkg_backend_t b, const char *pkg);
 extern char *pkg_cmd_remove (pkg_backend_t b, const char *pkg);
@@ -90,12 +96,11 @@ extern const char *pkg_repo_vendor (const char *user_name);
    for a piece of software, in the order they must run.  Matching
    ignores case, extra blanks, hyphens and underscores, and accepts
    the usual aliases ("vscode", "VS Code", "visual studio code").
-   Stores pointers to static strings in OUT and returns how many were
-   stored, or 0 when the name is not in the database.  Nothing is
-   executed here. */
+   Stores malloc'd commands in OUT, which the caller frees, and returns
+   how many were stored, or 0 when the name is not in the database.
+   Nothing is executed here. */
 #define PKG_DOWNLOAD_MAX_CMDS	4
-extern int pkg_download_cmds (const char *user_name, const char **out,
-			      int max);
+extern int pkg_download_cmds (const char *user_name, char **out, int max);
 
 /* The command that reports whether a download-database entry is
    already installed (exit status zero means it is), or NULL when no

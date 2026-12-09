@@ -68,6 +68,8 @@ lib/readline/dirstamp.c"
 CC=${CC:-cc}
 CC_TEST="$CC -O2 -DHAVE_CONFIG_H -I. -Ilib/readline"
 CC_ASAN="$CC -O1 -g -fsanitize=address,undefined -DHAVE_CONFIG_H -I. -Ilib/readline"
+# pkgmgr.c is a shell source file: it needs the shell's include paths.
+CC_PKG="$CC -O2 -DHAVE_CONFIG_H -DSHELL -I. -Iinclude -Ilib"
 
 passed=0
 failed=0
@@ -142,23 +144,26 @@ suite prefixidx  "$CC_TEST" "$here/prefixidx_test.c" $INDEX_SRC $DATA_SRC
 suite pcache     "$CC_TEST" "$here/pcache_test.c" $PCACHE_SRC $DATA_SRC
 suite cache      "$CC_TEST" "$here/cache_test.c" $CACHE_SRC $DATA_SRC
 suite unit_bench "$CC_TEST" "$here/unit_bench.c" $UNIT_SRC
+suite pkgmgr     "$CC_PKG" "$here/pkgmgr_test.c" pkgmgr.c
 
 if command -v python3 >/dev/null 2>&1; then
   step tables_lint python3 "$here/tables_lint.py" lib/readline/descriptions.c
   if [ -x "$top/bash" ]; then
     step integration_pty python3 "$here/integration_pty.py" "$top/bash"
+    step pkg_builtin python3 "$here/pkg_builtin_test.py" "$top/bash"
   else
     echo
-    echo "== integration_pty =="
+    echo "== integration_pty, pkg_builtin =="
     echo "no ./bash: build the shell first"
-    failed=$((failed + 1))
-    failures="$failures integration_pty"
+    failed=$((failed + 2))
+    failures="$failures integration_pty pkg_builtin"
   fi
 else
   echo
-  echo "python3 not found: tables_lint and integration_pty did not run"
-  failed=$((failed + 2))
-  failures="$failures tables_lint integration_pty"
+  echo "python3 not found: tables_lint, integration_pty and pkg_builtin" \
+       "did not run"
+  failed=$((failed + 3))
+  failures="$failures tables_lint integration_pty pkg_builtin"
 fi
 
 echo

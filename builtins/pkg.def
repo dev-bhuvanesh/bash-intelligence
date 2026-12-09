@@ -43,14 +43,17 @@ reported as unrecognized.
 If the software is already installed, install reports that and stops
 without downloading anything; use update to upgrade it.
 
-install, update and delete always print the command first and run it
-only after you answer y at the confirmation prompt; nothing is
-executed on your behalf.  info is read only and needs no
-confirmation.
+install, update and delete print the command first and run it only
+after you answer y at the confirmation prompt.  The package manager
+then shows what it will change and asks as well.  info is read only
+and needs no confirmation.  Checking whether the software is
+installed runs a read-only query before the prompt.
 
 Options:
-  -y	assume yes: skip the prompt (for use in your own scripts)
-  -n	dry run: print the command and exit without running it
+  -y	assume yes: skip the prompt, and the package manager's own
+	(for use in your own scripts)
+  -n	dry run: print the command and exit without running anything,
+	not even the checks for whether the software is installed
 
 The interactive aliases install, update, delete and info map to these
 subcommands; disable them by setting BASH_PKG_ALIASES=0 before
@@ -75,6 +78,9 @@ $END
 #include "../bashansi.h"
 #include "../bashintl.h"
 #include "../shell.h"
+#include "../flags.h"
+#include "../trap.h"
+#include "../execute_cmd.h"
 #include "../pkgmgr.h"
 #include "common.h"
 #include "bashgetopt.h"
@@ -108,11 +114,41 @@ join_words (WORD_LIST *list)
 }
 
 /* Run CMD through the shell's own parser and executor.  The string is
-   consumed by parse_and_execute. */
+   consumed by parse_and_execute.  It runs in the caller's shell, with
+   that shell's aliases and functions in effect. */
 static int
 run_command (char *cmd)
 {
   return parse_and_execute (savestring (cmd), "pkg", SEVAL_NOHIST|SEVAL_NOFREE);
+}
+
+/* Run a probe: a query whose only output is its exit status.  A probe
+   answering "no" is not an error, so it runs the way the condition of an
+   if does, with set -e and the ERR trap out of the way: under set -e the
+   first probe that answered "no" used to end the caller's script, and an
+   ERR trap fired once for every check. */
+static int
+run_probe (char *cmd)
+{
+  char *error_trap;
+  int r;
+
+  begin_unwind_frame ("pkg_probe");
+  unwind_protect_int (exit_immediately_on_error);
+  unwind_protect_int (builtin_ignoring_errexit);
+  error_trap = TRAP_STRING (ERROR_TRAP);
+  if (error_trap)
+    {
+      error_trap = savestring (error_trap);
+      add_unwind_protect (xfree, error_trap);
+      add_unwind_protect (uw_set_error_trap, error_trap);
+      restore_default_signal (ERROR_TRAP);
+    }
+  exit_immediately_on_error = 0;
+  builtin_ignoring_errexit = 1;
+  r = run_command (cmd);
+  run_unwind_frame ("pkg_probe");
+  return r;
 }
 
 /* Non-zero when PKG is installed according to the backend. */
@@ -125,7 +161,7 @@ package_installed_p (pkg_backend_t b, const char *pkg)
   q = pkg_cmd_installed_query (b, pkg);
   if (q == 0)
     return 0;
-  r = run_command (q);
+  r = run_probe (q);
   free (q);
   return r == EXECUTION_SUCCESS;
 }
@@ -141,9 +177,52 @@ package_available_p (pkg_backend_t b, const char *pkg)
   q = pkg_cmd_available_query (b, pkg);
   if (q == 0)
     return 1;			/* cannot tell: do not block the user */
-  r = run_command (q);
+  r = run_probe (q);
   free (q);
   return r == EXECUTION_SUCCESS;
+}
+
+/* Non-zero when software the download database knows, by the user's
+   name for it, is already installed. */
+static int
+download_installed_p (const char *name)
+{
+  char *check;
+  int r;
+
+  check = pkg_download_check_cmd (name);
+  if (check == 0)
+    return 0;
+  r = run_probe (check);
+  free (check);
+  return r == EXECUTION_SUCCESS;
+}
+
+static void
+free_cmds (char **cmds, int n)
+{
+  int i;
+
+  for (i = 0; i < n; i++)
+    free (cmds[i]);
+}
+
+#define DRY_RUN_NOTE \
+  "  (dry run: nothing was executed, not even the check for whether it\n" \
+  "  is installed)\n"
+
+/* A dry run of update or delete cannot ask whether the software was
+   installed by "pkg download", which the real run does first; ALT is
+   the command that run would use in that case.  Printed last, after the
+   package manager's command, and freed. */
+static void
+print_download_alt (char *alt)
+{
+  if (alt == 0)
+    return;
+  printf ("  (if it was installed by \"pkg download\", this would run "
+	  "instead:\n  %s)\n", alt);
+  free (alt);
 }
 
 /* Ask the user to confirm CMD.  Returns non-zero to proceed.  Reads
@@ -178,7 +257,7 @@ confirm (const char *cmd)
 static int
 download_builtin_op (WORD_LIST *args, int assume_yes, int dry_run)
 {
-  const char *cmds[PKG_DOWNLOAD_MAX_CMDS];
+  char *cmds[PKG_DOWNLOAD_MAX_CMDS];
   const char *canon;
   char *name;
   char buf[64];
@@ -196,28 +275,17 @@ download_builtin_op (WORD_LIST *args, int assume_yes, int dry_run)
 
   /* Already on the system?  Say so and stop, exactly as install
      does, instead of handing the work to snap or apt only for them
-     to report it. */
-  {
-    char *check;
-
-    check = pkg_download_check_cmd (name);
-    if (check)
-      {
-	int present;
-
-	present = run_command (check) == EXECUTION_SUCCESS;
-	free (check);
-	if (present)
-	  {
-	    canon = pkg_download_match (name);
-	    printf ("%s is already installed on this system.\n",
-		    canon ? canon : name);
-	    printf ("Nothing to download.\n");
-	    free (name);
-	    return (EXECUTION_SUCCESS);
-	  }
-      }
-  }
+     to report it.  A dry run does not ask: asking runs a command. */
+  if (dry_run == 0 && download_installed_p (name))
+    {
+      canon = pkg_download_match (name);
+      printf ("%s is already installed on this system.\n",
+	      canon ? canon : name);
+      printf ("Nothing to download.\n");
+      free (name);
+      free_cmds (cmds, n);
+      return (EXECUTION_SUCCESS);
+    }
 
   canon = pkg_download_match (name);
   if (canon && strcmp (canon, name) != 0)
@@ -244,7 +312,9 @@ download_builtin_op (WORD_LIST *args, int assume_yes, int dry_run)
 
   if (dry_run)
     {
-      printf ("\n(dry run: nothing was executed)\n");
+      printf ("\n(dry run: nothing was executed, not even the check for "
+	      "whether it is installed)\n");
+      free_cmds (cmds, n);
       return (EXECUTION_SUCCESS);
     }
 
@@ -253,6 +323,7 @@ download_builtin_op (WORD_LIST *args, int assume_yes, int dry_run)
       if (interactive_shell == 0 || isatty (fileno (stdin)) == 0)
 	{
 	  builtin_error (_("not an interactive shell: rerun with -y to confirm"));
+	  free_cmds (cmds, n);
 	  return (EXECUTION_FAILURE);
 	}
       printf ("\nContinue? (Y/n) ");
@@ -260,12 +331,14 @@ download_builtin_op (WORD_LIST *args, int assume_yes, int dry_run)
       if (fgets (buf, sizeof (buf), stdin) == 0)
 	{
 	  printf ("\n");
+	  free_cmds (cmds, n);
 	  return (EXECUTION_FAILURE);
 	}
       /* Y is the default here: only an explicit n declines. */
       if (buf[0] == 'n' || buf[0] == 'N')
 	{
 	  printf ("Cancelled.\n");
+	  free_cmds (cmds, n);
 	  return (EXECUTION_FAILURE);
 	}
     }
@@ -275,13 +348,14 @@ download_builtin_op (WORD_LIST *args, int assume_yes, int dry_run)
   r = EXECUTION_SUCCESS;
   for (i = 0; i < n; i++)
     {
-      r = run_command ((char *)cmds[i]);
+      r = run_command (cmds[i]);
       if (r != EXECUTION_SUCCESS)
 	{
 	  builtin_error (_("command failed: %s"), cmds[i]);
 	  break;			/* do not run later steps blindly */
 	}
     }
+  free_cmds (cmds, n);
   return r;
 }
 
@@ -289,12 +363,13 @@ int
 pkg_builtin (WORD_LIST *list)
 {
   int opt, assume_yes, dry_run, op, r, installed;
-  char *name, *pkg, *cmd;
+  char *name, *pkg, *cmd, *dl_alt;
   const char *repo_vendor;
   pkg_backend_t backend;
 
   assume_yes = dry_run = 0;
   repo_vendor = 0;
+  dl_alt = 0;
   reset_internal_getopt ();
   while ((opt = internal_getopt (list, "yn")) != -1)
     {
@@ -315,6 +390,7 @@ pkg_builtin (WORD_LIST *list)
       builtin_usage ();
       return (EX_USAGE);
     }
+  pkg_set_assume_yes (assume_yes);
 
   if (strcmp (list->word->word, "install") == 0)
     op = PKG_OP_INSTALL;
@@ -351,17 +427,18 @@ pkg_builtin (WORD_LIST *list)
      installed. */
   if (op == PKG_OP_UPDATE)
     {
-      char *dlname, *check;
+      char *dlname;
 
       dlname = join_words (list->next);
-      check = pkg_download_check_cmd (dlname);
-      if (check)
+      if (dry_run && pkg_download_match (dlname))
 	{
-	  int present;
-
-	  present = run_command (check) == EXECUTION_SUCCESS;
-	  free (check);
-	  if (present)
+	  dl_alt = pkg_download_update_cmd (dlname);
+	  if (dl_alt == 0)
+	    dl_alt = pkg_download_joined_cmd (dlname);
+	}
+      else if (dry_run == 0)
+	{
+	  if (download_installed_p (dlname))
 	    {
 	      char *up;
 	      const char *canon;
@@ -380,13 +457,6 @@ pkg_builtin (WORD_LIST *list)
 		  printf ("  status:          installed\n");
 		  free (dlname);
 
-		  if (dry_run)
-		    {
-		      printf ("\n  command: %s\n  (dry run: nothing was "
-			      "executed)\n", up);
-		      free (up);
-		      return (EXECUTION_SUCCESS);
-		    }
 		  if (assume_yes == 0 && confirm (up) == 0)
 		    {
 		      printf ("  cancelled.\n");
@@ -406,15 +476,16 @@ pkg_builtin (WORD_LIST *list)
 
   if (op == PKG_OP_DELETE)
     {
-      char *dlname, *check;
+      char *dlname;
       int handled;
 
       dlname = join_words (list->next);
       handled = 0;
-      check = pkg_download_check_cmd (dlname);
-      if (check)
+      if (dry_run && pkg_download_match (dlname))
+	dl_alt = pkg_download_remove_cmd (dlname);
+      else if (dry_run == 0)
 	{
-	  if (run_command (check) == EXECUTION_SUCCESS)
+	  if (download_installed_p (dlname))
 	    {
 	      char *rm;
 
@@ -427,16 +498,8 @@ pkg_builtin (WORD_LIST *list)
 		  printf ("  software:        %s\n", canon ? canon : dlname);
 		  printf ("  status:          installed\n");
 		  handled = 1;
-		  free (check);
 		  free (dlname);
 
-		  if (dry_run)
-		    {
-		      printf ("\n  command: %s\n  (dry run: nothing was "
-			      "executed)\n", rm);
-		      free (rm);
-		      return (EXECUTION_SUCCESS);
-		    }
 		  if (assume_yes == 0 && confirm (rm) == 0)
 		    {
 		      printf ("  cancelled.\n");
@@ -450,7 +513,6 @@ pkg_builtin (WORD_LIST *list)
 		  return r;
 		}
 	    }
-	  free (check);
 	}
       if (handled == 0)
 	free (dlname);
@@ -461,6 +523,7 @@ pkg_builtin (WORD_LIST *list)
     {
       builtin_error (_("no supported package manager found on this system "
 		       "(looked for apt-get, dnf, pacman, zypper, yum, apk)"));
+      print_download_alt (dl_alt);
       return (EXECUTION_FAILURE);
     }
 
@@ -470,6 +533,7 @@ pkg_builtin (WORD_LIST *list)
     {
       builtin_error (_("%s: not available for %s on this system"),
 		     name, pkg_backend_name (backend));
+      print_download_alt (dl_alt);
       free (name);
       return (EXECUTION_FAILURE);
     }
@@ -482,19 +546,25 @@ pkg_builtin (WORD_LIST *list)
 
   if (op == PKG_OP_INFO)
     {
-      char *dcheck;
       int from_download;
+
+      if (dry_run)
+	{
+	  cmd = pkg_cmd_info (backend, pkg);
+	  printf ("  status:          not checked (dry run)\n");
+	  if (cmd)
+	    printf ("\n  command: %s\n", cmd);
+	  printf ("%s", DRY_RUN_NOTE);
+	  free (cmd);
+	  free (name);
+	  free (pkg);
+	  return (EXECUTION_SUCCESS);
+	}
 
       /* Software installed by "download" is usually a snap, which apt
 	 and dnf cannot see: asking only the package manager reported
 	 "not installed" for software that is plainly running. */
-      from_download = 0;
-      dcheck = pkg_download_check_cmd (name);
-      if (dcheck)
-	{
-	  from_download = run_command (dcheck) == EXECUTION_SUCCESS;
-	  free (dcheck);
-	}
+      from_download = download_installed_p (name);
 
       if (from_download)
 	{
@@ -532,23 +602,23 @@ pkg_builtin (WORD_LIST *list)
     }
 
   /* One query, reused below: asking the package manager three times
-     is slow and can disagree with itself. */
-  installed = package_installed_p (backend, pkg);
-  if (installed == 0)
+     is slow and can disagree with itself.  A dry run asks nothing, and
+     shows the command for the case the operation is meant for. */
+  if (dry_run)
     {
+      installed = (op != PKG_OP_INSTALL);
+      printf ("  status:          not checked (dry run)\n");
+    }
+  else
+    {
+      installed = package_installed_p (backend, pkg);
       /* A snap counts as installed too, even though apt cannot see
 	 it: "install steam" must not offer to install it again. */
-      char *dcheck;
-
-      dcheck = pkg_download_check_cmd (name);
-      if (dcheck)
-	{
-	  installed = run_command (dcheck) == EXECUTION_SUCCESS;
-	  free (dcheck);
-	}
+      if (installed == 0)
+	installed = download_installed_p (name);
+      printf ("  status:          %s\n",
+	      installed ? "installed" : "not installed");
     }
-  printf ("  status:          %s\n",
-	  installed ? "installed" : "not installed");
 
   /* Already on the system: say so and stop.  Nothing is downloaded
      and nothing is executed - upgrading is what "update" is for. */
@@ -581,8 +651,9 @@ pkg_builtin (WORD_LIST *list)
       /* Not carried by the configured repositories?  Some software
 	 lives in its vendor's own repository (Chrome, VS Code, Docker
 	 CE, Brave).  Offer to add it as part of the same, single
-	 confirmation rather than failing with "unable to locate". */
-      if (cmd && package_available_p (backend, pkg) == 0)
+	 confirmation rather than failing with "unable to locate".  A
+	 dry run cannot ask, and shows the plain installation. */
+      if (cmd && dry_run == 0 && package_available_p (backend, pkg) == 0)
 	{
 	  char *setup;
 
@@ -657,12 +728,14 @@ pkg_builtin (WORD_LIST *list)
     {
       builtin_error (_("no command available for %s"),
 		     pkg_backend_name (backend));
+      print_download_alt (dl_alt);
       return (EXECUTION_FAILURE);
     }
 
   if (dry_run)
     {
-      printf ("\n  command: %s\n  (dry run: nothing was executed)\n", cmd);
+      printf ("\n  command: %s\n%s", cmd, DRY_RUN_NOTE);
+      print_download_alt (dl_alt);
       free (cmd);
       return (EXECUTION_SUCCESS);
     }

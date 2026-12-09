@@ -73,10 +73,15 @@ pkg download visual studio code
   apk**.
 - Translates everyday names into real package names, and includes setup
   steps for vendors' own repositories and snaps.
-- Always prints the exact command first and runs it only after you answer
-  `y`. `info` is read only.
-- `-y` skips the confirmation and `-n` is a dry run that only prints the
-  command.
+- Prints the exact command first and runs it only after you answer `y`;
+  the package manager then shows its own transaction and asks as well.
+  `info` is read only. A script that cannot be asked must pass `-y`.
+- `-y` answers yes in advance: it skips the prompt and passes the package
+  manager's own assume-yes option (`-y`, or `--noconfirm` for pacman).
+- `-n` is a dry run: it prints the command and runs nothing, not even the
+  check for whether the software is installed.
+- The checks for whether something is installed never stop a `set -e`
+  script or fire its `ERR` trap.
 - Interactive shells also get the aliases `install`, `update`, `delete`,
   `info` and `download`. Set `BASH_PKG_ALIASES=0` to turn them off.
 

@@ -499,30 +499,61 @@ sudo_prefix (void)
   return (geteuid () == 0) ? "" : "sudo ";
 }
 
-/* Expand a template by substitution rather than by position: @S@
-   becomes the sudo prefix and @P@ the shell-quoted package name.
-   Templates differ in how often and in what order they need each, so
-   positional formatting is not usable here. */
-static char *
-expand_template (const char *tmpl, const char *sudo, const char *q)
-{
-  const char *p;
-  char *out, *o;
-  size_t n, sl, ql;
+/* Whether the user answered yes in advance (pkg -y). */
+static int assume_yes = 0;
 
-  sl = strlen (sudo);
-  ql = strlen (q);
+void
+pkg_set_assume_yes (int on)
+{
+  assume_yes = on != 0;
+}
+
+/* The package manager's own "assume yes" option, with its leading
+   space, when the user asked for one - and nothing otherwise.  Every
+   command used to carry -y unconditionally, so the user's yes approved
+   a command line and never the transaction behind it: apt, dnf and
+   zypper did not get to show what else would be installed or removed
+   (a "pkg delete python" took every reverse dependency with it).  Now
+   the package manager asks too, unless pkg -y was given. */
+static const char *
+yes_option (pkg_backend_t b)
+{
+  if (assume_yes == 0)
+    return "";
+  switch (b)
+    {
+    case PKG_PACMAN:
+      return " --noconfirm";
+    case PKG_APK:
+      return "";			/* apk does not ask */
+    default:
+      return " -y";
+    }
+}
+
+/* Expand a template by substitution rather than by position: @S@
+   becomes the sudo prefix, @P@ the shell-quoted package name and @Y@
+   the package manager's assume-yes option (see yes_option).  Templates
+   differ in how often and in what order they need each, so positional
+   formatting is not usable here. */
+static char *
+expand_template (const char *tmpl, const char *sudo, const char *q,
+		 const char *yes)
+{
+  const char *p, *sub;
+  char *out, *o;
+  size_t n;
+
   n = 1;
   for (p = tmpl; *p; p++)
     {
-      if (p[0] == '@' && p[1] == 'S' && p[2] == '@')
+      sub = 0;
+      if (p[0] == '@' && p[2] == '@')
+	sub = (p[1] == 'S') ? sudo : (p[1] == 'P') ? q
+	      : (p[1] == 'Y') ? yes : 0;
+      if (sub)
 	{
-	  n += sl;
-	  p += 2;
-	}
-      else if (p[0] == '@' && p[1] == 'P' && p[2] == '@')
-	{
-	  n += ql;
+	  n += strlen (sub);
 	  p += 2;
 	}
       else
@@ -533,16 +564,14 @@ expand_template (const char *tmpl, const char *sudo, const char *q)
   o = out;
   for (p = tmpl; *p; p++)
     {
-      if (p[0] == '@' && p[1] == 'S' && p[2] == '@')
+      sub = 0;
+      if (p[0] == '@' && p[2] == '@')
+	sub = (p[1] == 'S') ? sudo : (p[1] == 'P') ? q
+	      : (p[1] == 'Y') ? yes : 0;
+      if (sub)
 	{
-	  memcpy (o, sudo, sl);
-	  o += sl;
-	  p += 2;
-	}
-      else if (p[0] == '@' && p[1] == 'P' && p[2] == '@')
-	{
-	  memcpy (o, q, ql);
-	  o += ql;
+	  memcpy (o, sub, strlen (sub));
+	  o += strlen (sub);
 	  p += 2;
 	}
       else
@@ -552,14 +581,15 @@ expand_template (const char *tmpl, const char *sudo, const char *q)
   return out;
 }
 
-/* Assemble TMPL with the quoted package name and the sudo prefix. */
+/* Assemble TMPL with the quoted package name, the sudo prefix and B's
+   assume-yes option. */
 static char *
-build_cmd (const char *tmpl, const char *pkg)
+build_cmd (pkg_backend_t b, const char *tmpl, const char *pkg)
 {
   char *q, *out;
 
   q = pkg_shell_quote (pkg);
-  out = expand_template (tmpl, sudo_prefix (), q);
+  out = expand_template (tmpl, sudo_prefix (), q, yes_option (b));
   free (q);
   return out;
 }
@@ -572,17 +602,20 @@ pkg_cmd_install (pkg_backend_t b, const char *pkg)
   switch (b)
     {
     case PKG_APT:
-      return build_cmd ("@S@apt-get update && @S@apt-get install -y @P@", pkg);
+      return build_cmd (b, "@S@apt-get update && @S@apt-get install@Y@ @P@", pkg);
     case PKG_DNF:
-      return build_cmd ("@S@dnf makecache && @S@dnf install -y @P@", pkg);
+      return build_cmd (b, "@S@dnf makecache && @S@dnf install@Y@ @P@", pkg);
     case PKG_YUM:
-      return build_cmd ("@S@yum makecache && @S@yum install -y @P@", pkg);
+      return build_cmd (b, "@S@yum makecache && @S@yum install@Y@ @P@", pkg);
     case PKG_PACMAN:
-      return build_cmd ("@S@pacman -Sy --needed @P@", pkg);
+      /* Not -Sy: refreshing the databases without upgrading is a
+	 partial upgrade, which Arch does not support.  The packages
+	 installed come from the databases the system already has. */
+      return build_cmd (b, "@S@pacman -S --needed@Y@ @P@", pkg);
     case PKG_ZYPPER:
-      return build_cmd ("@S@zypper refresh && @S@zypper install -y @P@", pkg);
+      return build_cmd (b, "@S@zypper refresh && @S@zypper install@Y@ @P@", pkg);
     case PKG_APK:
-      return build_cmd ("@S@apk update && @S@apk add @P@", pkg);
+      return build_cmd (b, "@S@apk update && @S@apk add @P@", pkg);
     default:
       return 0;
     }
@@ -594,17 +627,17 @@ pkg_cmd_update (pkg_backend_t b, const char *pkg)
   switch (b)
     {
     case PKG_APT:
-      return build_cmd ("@S@apt-get update && @S@apt-get install --only-upgrade -y @P@", pkg);
+      return build_cmd (b, "@S@apt-get update && @S@apt-get install --only-upgrade@Y@ @P@", pkg);
     case PKG_DNF:
-      return build_cmd ("@S@dnf makecache && @S@dnf upgrade -y @P@", pkg);
+      return build_cmd (b, "@S@dnf makecache && @S@dnf upgrade@Y@ @P@", pkg);
     case PKG_YUM:
-      return build_cmd ("@S@yum makecache && @S@yum update -y @P@", pkg);
+      return build_cmd (b, "@S@yum makecache && @S@yum update@Y@ @P@", pkg);
     case PKG_PACMAN:
-      return build_cmd ("@S@pacman -Syu @P@", pkg);
+      return build_cmd (b, "@S@pacman -Syu@Y@ @P@", pkg);
     case PKG_ZYPPER:
-      return build_cmd ("@S@zypper refresh && @S@zypper update -y @P@", pkg);
+      return build_cmd (b, "@S@zypper refresh && @S@zypper update@Y@ @P@", pkg);
     case PKG_APK:
-      return build_cmd ("@S@apk update && @S@apk upgrade @P@", pkg);
+      return build_cmd (b, "@S@apk update && @S@apk upgrade @P@", pkg);
     default:
       return 0;
     }
@@ -616,17 +649,17 @@ pkg_cmd_remove (pkg_backend_t b, const char *pkg)
   switch (b)
     {
     case PKG_APT:
-      return build_cmd ("@S@apt-get remove -y @P@", pkg);
+      return build_cmd (b, "@S@apt-get remove@Y@ @P@", pkg);
     case PKG_DNF:
-      return build_cmd ("@S@dnf remove -y @P@", pkg);
+      return build_cmd (b, "@S@dnf remove@Y@ @P@", pkg);
     case PKG_YUM:
-      return build_cmd ("@S@yum remove -y @P@", pkg);
+      return build_cmd (b, "@S@yum remove@Y@ @P@", pkg);
     case PKG_PACMAN:
-      return build_cmd ("@S@pacman -Rns @P@", pkg);
+      return build_cmd (b, "@S@pacman -Rns@Y@ @P@", pkg);
     case PKG_ZYPPER:
-      return build_cmd ("@S@zypper remove -y @P@", pkg);
+      return build_cmd (b, "@S@zypper remove@Y@ @P@", pkg);
     case PKG_APK:
-      return build_cmd ("@S@apk del @P@", pkg);
+      return build_cmd (b, "@S@apk del @P@", pkg);
     default:
       return 0;
     }
@@ -639,7 +672,7 @@ build_query (const char *tmpl, const char *pkg)
   char *q, *out;
 
   q = pkg_shell_quote (pkg);
-  out = expand_template (tmpl, "", q);
+  out = expand_template (tmpl, "", q, "");
   free (q);
   return out;
 }
@@ -824,7 +857,7 @@ pkg_repo_setup_cmd (pkg_backend_t b, const char *user_name)
     }
   if (tmpl == 0)
     return 0;
-  return expand_template (tmpl, sudo_prefix (), "");
+  return expand_template (tmpl, sudo_prefix (), "", "");
 }
 
 char *
@@ -856,8 +889,10 @@ pkg_cmd_available_query (pkg_backend_t b, const char *pkg)
 
 /* The official installation commands for software people ask for by
    name.  Most are snaps, which work the same on every distribution;
-   a few need several steps, so each row holds an ordered list.  The
-   aliases column lets one row answer to every spelling users type. */
+   each row holds an ordered list for software that needs several
+   steps.  The aliases column lets one row answer to every spelling
+   users type.  Commands are templates: @S@ is the sudo prefix and @Y@
+   the assume-yes option, as for the package manager commands. */
 typedef struct dl_entry
 {
   const char *name;			/* canonical, normalized */
@@ -874,105 +909,112 @@ dl_entry_t;
 static const dl_entry_t dl_entries[] =
 {
   { "steam", "steam|steam client",
-    { "sudo snap install steam", 0, 0, 0 } },
+    { "@S@snap install steam", 0, 0, 0 } },
 
   { "visual studio code", "vscode|vs code|code|msvscode|microsoft visual studio code",
-    { "sudo snap install code --classic", 0, 0, 0 } },
+    { "@S@snap install code --classic", 0, 0, 0 } },
 
+  /* One command, run in a subshell around a private directory.  The
+     package used to be downloaded to a fixed name in /tmp and installed
+     from there with sudo, which left the time spent at the password
+     prompt for another local user to replace the file. */
   { "google chrome", "chrome|google chrome browser|chrome browser",
-    { "wget -O /tmp/google-chrome-stable_current_amd64.deb "
+    { "( [ \"$(dpkg --print-architecture 2>/dev/null)\" = amd64 ] || "
+      "{ echo 'pkg: this download is a .deb for Debian and Ubuntu on amd64' >&2; "
+      "exit 1; } && "
+      "d=$(mktemp -d) && trap 'rm -rf \"$d\"' EXIT && "
+      "wget -O \"$d/google-chrome.deb\" "
       "https://dl.google.com/linux/direct/"
-      "google-chrome-stable_current_amd64.deb",
-      "sudo apt install -y /tmp/google-chrome-stable_current_amd64.deb",
-      "rm -f /tmp/google-chrome-stable_current_amd64.deb",
-      0 },
+      "google-chrome-stable_current_amd64.deb && "
+      "@S@apt-get install@Y@ \"$d/google-chrome.deb\" )",
+      0, 0, 0 },
     /* Must be the strict test: "dpkg -s" also succeeds for a package
        that was removed but kept its configuration files, which made
        delete and download both believe Chrome was still installed. */
     "dpkg-query -W -f='${Status}' google-chrome-stable 2>/dev/null | "
     "grep -q '^install ok installed$'",
-    "sudo apt remove -y google-chrome-stable" },
+    "@S@apt-get remove@Y@ google-chrome-stable" },
 
   { "discord", "discord app",
-    { "sudo snap install discord", 0, 0, 0 } },
+    { "@S@snap install discord", 0, 0, 0 } },
 
   { "spotify", "spotify music|spotify client",
-    { "sudo snap install spotify", 0, 0, 0 } },
+    { "@S@snap install spotify", 0, 0, 0 } },
 
   { "postman", "postman api|postman app",
-    { "sudo snap install postman", 0, 0, 0 } },
+    { "@S@snap install postman", 0, 0, 0 } },
 
   { "vlc", "vlc media player|vlc player",
-    { "sudo snap install vlc", 0, 0, 0 } },
+    { "@S@snap install vlc", 0, 0, 0 } },
 
   { "obs studio", "obs|obs project|open broadcaster software",
-    { "sudo snap install obs-studio", 0, 0, 0 } },
+    { "@S@snap install obs-studio", 0, 0, 0 } },
 
   { "slack", "slack app",
-    { "sudo snap install slack", 0, 0, 0 } },
+    { "@S@snap install slack", 0, 0, 0 } },
 
   { "telegram", "telegram desktop",
-    { "sudo snap install telegram-desktop", 0, 0, 0 } },
+    { "@S@snap install telegram-desktop", 0, 0, 0 } },
 
   { "firefox", "mozilla firefox",
-    { "sudo snap install firefox", 0, 0, 0 } },
+    { "@S@snap install firefox", 0, 0, 0 } },
 
   { "thunderbird", "mozilla thunderbird",
-    { "sudo snap install thunderbird", 0, 0, 0 } },
+    { "@S@snap install thunderbird", 0, 0, 0 } },
 
   { "gimp", "gnu image manipulation program",
-    { "sudo snap install gimp", 0, 0, 0 } },
+    { "@S@snap install gimp", 0, 0, 0 } },
 
   { "inkscape", "inkscape svg",
-    { "sudo snap install inkscape", 0, 0, 0 } },
+    { "@S@snap install inkscape", 0, 0, 0 } },
 
   { "blender", "blender 3d",
-    { "sudo snap install blender --classic", 0, 0, 0 } },
+    { "@S@snap install blender --classic", 0, 0, 0 } },
 
   { "audacity", "audacity audio editor",
-    { "sudo snap install audacity", 0, 0, 0 } },
+    { "@S@snap install audacity", 0, 0, 0 } },
 
   { "kdenlive", "kdenlive video editor",
-    { "sudo snap install kdenlive", 0, 0, 0 } },
+    { "@S@snap install kdenlive", 0, 0, 0 } },
 
   { "libreoffice", "libre office",
-    { "sudo snap install libreoffice", 0, 0, 0 } },
+    { "@S@snap install libreoffice", 0, 0, 0 } },
 
   { "notepad plus plus", "notepad++|notepadqq",
-    { "sudo snap install notepad-plus-plus", 0, 0, 0 } },
+    { "@S@snap install notepad-plus-plus", 0, 0, 0 } },
 
   { "sublime text", "sublime|sublime editor",
-    { "sudo snap install sublime-text --classic", 0, 0, 0 } },
+    { "@S@snap install sublime-text --classic", 0, 0, 0 } },
 
   { "intellij idea", "intellij|idea|intellij idea community",
-    { "sudo snap install intellij-idea-community --classic", 0, 0, 0 } },
+    { "@S@snap install intellij-idea-community --classic", 0, 0, 0 } },
 
   { "pycharm", "pycharm community",
-    { "sudo snap install pycharm-community --classic", 0, 0, 0 } },
+    { "@S@snap install pycharm-community --classic", 0, 0, 0 } },
 
   { "android studio", "androidstudio",
-    { "sudo snap install android-studio --classic", 0, 0, 0 } },
+    { "@S@snap install android-studio --classic", 0, 0, 0 } },
 
   { "node", "nodejs|node js",
-    { "sudo snap install node --classic", 0, 0, 0 } },
+    { "@S@snap install node --classic", 0, 0, 0 } },
 
   { "docker", "docker engine|docker ce",
-    { "sudo snap install docker", 0, 0, 0 } },
+    { "@S@snap install docker", 0, 0, 0 } },
 
   { "brave", "brave browser",
-    { "sudo snap install brave", 0, 0, 0 } },
+    { "@S@snap install brave", 0, 0, 0 } },
 
   { "zoom", "zoom client|zoom meetings",
-    { "sudo snap install zoom-client", 0, 0, 0 } },
+    { "@S@snap install zoom-client", 0, 0, 0 } },
 
   { "skype", "skype app",
-    { "sudo snap install skype", 0, 0, 0 } },
+    { "@S@snap install skype", 0, 0, 0 } },
 
   { "figma", "figma linux",
-    { "sudo snap install figma-linux", 0, 0, 0 } },
+    { "@S@snap install figma-linux", 0, 0, 0 } },
 
   { "htop", "htop monitor",
-    { "sudo snap install htop", 0, 0, 0 } },
+    { "@S@snap install htop", 0, 0, 0 } },
 
   { 0, 0, { 0, 0, 0, 0 } }
 };
@@ -1031,8 +1073,16 @@ pkg_download_match (const char *user_name)
   return e ? e->name : 0;
 }
 
+/* Expand one download-database template.  The only commands in the
+   database that can ask a question are apt-get's, so @Y@ is apt's. */
+static char *
+dl_expand (const char *tmpl)
+{
+  return expand_template (tmpl, sudo_prefix (), "", yes_option (PKG_APT));
+}
+
 int
-pkg_download_cmds (const char *user_name, const char **out, int max)
+pkg_download_cmds (const char *user_name, char **out, int max)
 {
   const dl_entry_t *e;
   int n;
@@ -1041,7 +1091,7 @@ pkg_download_cmds (const char *user_name, const char **out, int max)
   if (e == 0)
     return 0;
   for (n = 0; n < PKG_DOWNLOAD_MAX_CMDS && n < max && e->cmds[n]; n++)
-    out[n] = e->cmds[n];
+    out[n] = dl_expand (e->cmds[n]);
   return n;
 }
 
@@ -1098,7 +1148,7 @@ pkg_download_remove_cmd (const char *user_name)
   if (e == 0)
     return 0;
   if (e->remove)
-    return savestring ((char *)e->remove);
+    return dl_expand (e->remove);
 
   p = e->cmds[0] ? strstr (e->cmds[0], "snap install ") : 0;
   if (p == 0)
@@ -1114,7 +1164,7 @@ pkg_download_remove_cmd (const char *user_name)
 
   n = strlen (snapname) + 32;
   out = (char *)xmalloc (n);
-  snprintf (out, n, "sudo snap remove %s", snapname);
+  snprintf (out, n, "%ssnap remove %s", sudo_prefix (), snapname);
   return out;
 }
 
@@ -1197,7 +1247,7 @@ pkg_download_update_cmd (const char *user_name)
     return 0;
   n = strlen (snap) + 24;
   out = (char *)xmalloc (n);
-  snprintf (out, n, "sudo snap refresh %s", snap);
+  snprintf (out, n, "%ssnap refresh %s", sudo_prefix (), snap);
   return out;
 }
 
@@ -1206,7 +1256,7 @@ pkg_download_update_cmd (const char *user_name)
 char *
 pkg_download_joined_cmd (const char *user_name)
 {
-  const char *cmds[PKG_DOWNLOAD_MAX_CMDS];
+  char *cmds[PKG_DOWNLOAD_MAX_CMDS];
   char *out;
   size_t n;
   int count, i;
@@ -1225,6 +1275,7 @@ pkg_download_joined_cmd (const char *user_name)
       if (i)
 	strcat (out, " && ");
       strcat (out, cmds[i]);
+      free (cmds[i]);
     }
   return out;
 }
