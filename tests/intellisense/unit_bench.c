@@ -1,6 +1,6 @@
 /* unit_bench.c -- unit tests, benchmarks and memory accounting for the
    Bash IntelliSense data modules (matcher, cache, ranking, fuzzy
-   matching and the description tables).
+   matching, the description tables and the context parser).
 
    Compiles those modules standalone (no readline, no terminal) by
    providing the few symbols they import: the xmalloc family and
@@ -29,6 +29,7 @@
 #include "fuzzy.h"
 #include "fileicons.h"
 #include "descriptions.h"
+#include "ctxparse.h"
 
 /* ---------------- allocation stubs with accounting ---------------- */
 
@@ -789,6 +790,160 @@ bench_descriptions (void)
   CHECK ("bench: popularity lookup under 1 us", ns < 1000.0);
 }
 
+/* One context case: LINE with the cursor at its end, and the command
+   word expected there - NULL for "nothing to suggest", "" for "no
+   command word typed yet". */
+typedef struct ctx_case
+  {
+    const char *line;
+    const char *cmd;
+  }
+ctx_case_t;
+
+static const ctx_case_t ctx_cases[] =
+{
+  /* The cases the first-word rule got wrong. */
+  { "cat notes.txt | grep -",		"grep" },
+  { "git commit -m \"fix the ",		0 },
+  { "sudo vim no",			"vim" },
+  { "FOO=1 cd ",				"cd" },
+
+  /* Every way a new command starts. */
+  { "ls",				"ls" },
+  { "ls -l",				"ls" },
+  { "a && bc",				"bc" },
+  { "a || bc",				"bc" },
+  { "a; bc",				"bc" },
+  { "a & bc",				"bc" },
+  { "a |& bc",				"bc" },
+  { "(cd /tmp && ma",			"ma" },
+  { "echo $(gi",			"gi" },
+  { "echo `da",				"da" },
+  { "diff <(ls a) <(so",			"so" },
+  { "case $x in a) ec",			"ec" },
+  { "ls | ",				"" },
+
+  /* ... and what does not start one. */
+  { "echo $(git status) foo",		"echo" },
+  { "echo `date` x",			"echo" },
+  { "ls 2>&1 | gr",			"gr" },
+  { "cmd 2>&1 x",			"cmd" },
+  { "cmd &>log x",			"cmd" },
+  { "cmd >| out x",			"cmd" },
+  { "echo a#b c",			"echo" },
+  { "echo ${HOME:-/x} y",		"echo" },
+  { "ls>out x",				"ls" },
+
+  /* Assignments and the words that run the next one. */
+  { "env A=1 B=2 make t",		"make" },
+  { "x=$(date +%s) mak",			"mak" },
+  { "arr[1]=x ls",			"ls" },
+  { "A+=x ls",				"ls" },
+  { "sudo v",				"v" },
+  { "sudo ",				"sudo" },
+  { "sudo -u root vim",			"sudo" },
+  { "time -p ls",			"time" },
+  { "if gre",				"gre" },
+  { "if grep -q x f; then ec",		"ec" },
+  { "while true; do sl",		"sl" },
+  { "! gre",				"gre" },
+  { "{ ls",				"ls" },
+  { "  vi",				"vi" },
+
+  /* Nowhere to suggest anything. */
+  { "ls # comment",			0 },
+  { "FOO=ba",				0 },
+  { "echo 'it''s",			0 },
+  { "echo \\",				0 },
+  { "echo $((1+",			0 },
+  { "(( i++",				0 },
+  { "echo \"a $(ls",			0 },
+
+  { 0, 0 }
+};
+
+static void
+test_context (void)
+{
+  char name[160], got[64];
+  int i, ws, we, r, n, ok, bad = 0;
+
+  printf ("\n-- context: which command the cursor is in --\n");
+  for (i = 0; ctx_cases[i].line; i++)
+    {
+      const ctx_case_t *c = &ctx_cases[i];
+
+      n = (int) strlen (c->line);
+      ws = we = -1;
+      r = sugg_parse_context (c->line, n, n, &ws, &we);
+      if (r == SUGG_CTX_CMD && we - ws < (int) sizeof (got))
+	{
+	  memcpy (got, c->line + ws, (size_t) (we - ws));
+	  got[we - ws] = '\0';
+	}
+      else
+	got[0] = '\0';
+      if (c->cmd == 0)
+	ok = (r == SUGG_CTX_NONE);
+      else
+	ok = (r == SUGG_CTX_CMD && strcmp (got, c->cmd) == 0);
+      if (ok == 0)
+	{
+	  bad++;
+	  sprintf (name, "context: \"%s\" -> %s (got %s \"%s\")",
+		   c->line, c->cmd ? c->cmd : "none",
+		   r == SUGG_CTX_CMD ? "command" : "none", got);
+	  CHECK (name, 0);
+	}
+    }
+  CHECK ("context: every case in the table", bad == 0);
+
+  /* The cursor need not be at the end: the word under it still ends
+     where the word does. */
+  r = sugg_parse_context ("grep -i x | wc -l", 17, 13, &ws, &we);
+  CHECK ("context: a cursor inside a later command's word",
+	 r == SUGG_CTX_CMD && ws == 12 && we == 14);
+  r = sugg_parse_context ("ls -l", 5, 1, &ws, &we);
+  CHECK ("context: a cursor inside the first word",
+	 r == SUGG_CTX_CMD && ws == 0 && we == 2);
+
+  /* Nothing it is handed can make it misbehave. */
+  CHECK ("context: bad arguments are refused",
+	 sugg_parse_context (0, 0, 0, &ws, &we) == SUGG_CTX_NONE
+	 && sugg_parse_context ("ls", 2, 3, &ws, &we) == SUGG_CTX_NONE
+	 && sugg_parse_context ("ls", 2, -1, &ws, &we) == SUGG_CTX_NONE
+	 && sugg_parse_context ("ls", 2, 2, 0, &we) == SUGG_CTX_NONE);
+  {
+    static char deep[200];
+
+    for (i = 0; i < 40; i++)
+      deep[i] = '(';
+    strcpy (deep + 40, "ls");
+    CHECK ("context: nesting past the tracked depth is no context",
+	   sugg_parse_context (deep, 42, 42, &ws, &we) == SUGG_CTX_NONE);
+  }
+}
+
+/* It runs on every keystroke that changes the line. */
+static void
+bench_context (void)
+{
+  static const char line[] =
+    "FOO=1 sudo env BAR=2 make -j8 install 2>&1 | tee build.log "
+    "&& grep -c warning build.log; echo \"$(date +%s) done\" | wc -";
+  double t0, t1, ns;
+  int r, ws, we, n = (int) strlen (line), hits = 0;
+
+  printf ("\n-- benchmark: context parsing --\n");
+  t0 = now_ns ();
+  for (r = 0; r < 200000; r++)
+    hits += sugg_parse_context (line, n, n, &ws, &we);
+  t1 = now_ns ();
+  ns = (t1 - t0) / 200000.0;
+  printf ("context of a %d-byte line: %.0f ns (%d)\n", n, ns, hits);
+  CHECK ("bench: a long line's context in under 5 us", ns < 5000.0);
+}
+
 int
 main (void)
 {
@@ -807,8 +962,10 @@ main (void)
   test_fuzzy_distance ();
   test_fuzzy_lookup ();
   test_descriptions ();
+  test_context ();
   bench_50k ();
   bench_descriptions ();
+  bench_context ();
 
   printf ("\n%d passed, %d failed\n", t_pass, t_fail);
   printf ("memory at exit: %.2f MiB live, peak %.2f MiB\n",

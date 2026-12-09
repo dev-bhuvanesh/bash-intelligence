@@ -21,8 +21,9 @@
    --------
    The engine hooks rl_redisplay_function.  After readline repaints the
    edit line, the hook inspects rl_line_buffer/rl_point, computes the
-   candidate list (commands for the first word, directories after
-   "cd "), and paints the popup.  All lookups run against in-memory
+   candidate list (commands for the command word of the simple command
+   under the cursor, as ctxparse.c finds it; directories after "cd "),
+   and paints the popup.  All lookups run against in-memory
    caches (trie over $PATH, mtime-validated directory cache, LRU result
    cache); a keystroke never triggers a $PATH scan.
 
@@ -69,6 +70,7 @@
 #include "cache.h"
 #include "ranking.h"
 #include "popup.h"
+#include "ctxparse.h"
 
 /* Raw candidates gathered before ranking truncates the list. */
 #define SUGG_RAW_MAX	512
@@ -757,7 +759,7 @@ dir_icon_p (int icon)
 	 icon == SUGG_ICON_USB;
 }
 
-/* Copy the first word of LINE (the command) into BUF.  Returns 0 on
+/* Copy LINE[WS..WE), the command word, into BUF.  Returns 0 on
    success, -1 when there is no word or it does not fit. */
 static int
 command_word (const char *line, int ws, int we, char *buf, size_t bufsz)
@@ -1045,14 +1047,14 @@ compute_items (void)
   if (line == 0 || end == 0 || point == 0)
     return;
 
-  ws = 0;
-  while (ws < end && whitespace (line[ws]))
-    ws++;
-  we = ws;
-  while (we < end && whitespace (line[we]) == 0)
-    we++;
+  /* Which command is the cursor in?  Not simply the line's first word:
+     in "cat notes.txt | grep -" it is grep, in "sudo vim no" it is vim,
+     and inside a quoted string or a comment there is none at all.
+     WS..WE is that command's word from here on. */
+  if (sugg_parse_context (line, end, point, &ws, &we) != SUGG_CTX_CMD)
+    return;
 
-  /* Case 1: cursor inside the first word -> command suggestions. */
+  /* Case 1: cursor inside the command word -> command suggestions. */
   if (point > ws && point <= we)
     {
       cur_mode = SUGG_MODE_CMD;

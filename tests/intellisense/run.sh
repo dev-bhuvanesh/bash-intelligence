@@ -63,7 +63,8 @@ lib/readline/ranking.c \
 lib/readline/fileicons.c \
 lib/readline/descriptions.c \
 lib/readline/fuzzy.c \
-lib/readline/dirstamp.c"
+lib/readline/dirstamp.c \
+lib/readline/ctxparse.c"
 
 CC=${CC:-cc}
 CC_TEST="$CC -O2 -DHAVE_CONFIG_H -I. -Ilib/readline"

@@ -1270,6 +1270,35 @@ def main():
           b"alias download='pkg download'" in out, out)
     t.close()
 
+    # ---- 38. the command under the cursor, not the line's first word
+    t = new_shell(env={"HISTFILE": ""})
+    cd(t, os.path.join(T, "proj"))
+    t.send(b"cat notes.txt | grep -", settle=0.8)
+    p = popup_text(t)
+    check("context: after a pipe, the flags are the second command's",
+          "Ignore case" in p and "Number all output lines" not in p, t)
+    t.send(b"\x15", settle=0.4)
+    t.send(b"ls | gi", settle=0.8)
+    check("context: after a pipe, a command word gets commands",
+          "git" in popup_text(t), t)
+    t.send(b"\x15", settle=0.4)
+    t.send(b'git commit -m "fix the ', settle=0.8)
+    check("context: nothing is offered inside a quoted message",
+          not shaded_rows(t), t)
+    t.send(b"\x15", settle=0.4)
+    t.send(b"sudo vim no", settle=0.8)
+    check("context: after sudo, the command's own arguments",
+          "notes.txt" in popup_text(t), t)
+    t.send(b"\x15", settle=0.4)
+    t.send(b"FOO=1 cd ", settle=0.8)
+    check("context: after an assignment, cd still lists directories",
+          "Sub" in popup_text(t), t)
+    t.send(b"\x15", settle=0.4)
+    t.send(b"ls # gi", settle=0.8)
+    check("context: nothing is offered in a comment", not shaded_rows(t), t)
+    t.send(b"\x15", settle=0.4)
+    t.close()
+
     check("renderer never queries the terminal (no ESC[6n)",
           not Term.saw_dsr)
 
