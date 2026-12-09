@@ -379,14 +379,16 @@ callback.o: callback.c
 # Bash IntelliSense suggestion popup
 suggestion.o: suggestion.c suggestion.h matcher.h cache.h ranking.h popup.h
 suggestion.o: histmatch.h fileicons.h fuzzy.h histmatch.h
-suggestion.o: readline.h rldefs.h rlshell.h tilde.h xmalloc.h
+suggestion.o: readline.h rldefs.h rlshell.h rlprivate.h history.h tilde.h
+suggestion.o: posixselect.h xmalloc.h
 suggestion.o: ${BUILD_DIR}/config.h
 suggestion.o: descriptions.h
 matcher.o: matcher.c matcher.h dirstamp.h rlshell.h xmalloc.h ${BUILD_DIR}/config.h
 cache.o: cache.c cache.h dirstamp.h posixstat.h posixdir.h xmalloc.h ${BUILD_DIR}/config.h
 ranking.o: ranking.c ranking.h descriptions.h xmalloc.h ${BUILD_DIR}/config.h
 dirstamp.o: dirstamp.c dirstamp.h ${BUILD_DIR}/config.h
-popup.o: popup.c popup.h suggestion.h readline.h posixselect.h xmalloc.h
+popup.o: popup.c popup.h suggestion.h readline.h rldefs.h rlprivate.h
+popup.o: rlshell.h xmalloc.h
 popup.o: ${BUILD_DIR}/config.h
 histmatch.o: histmatch.c histmatch.h ranking.h ${BUILD_DIR}/config.h
 fuzzy.o: fuzzy.c fuzzy.h matcher.h descriptions.h rlshell.h xmalloc.h ${BUILD_DIR}/config.h

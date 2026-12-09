@@ -447,6 +447,74 @@ enable_hostname_completion (int on_or_off)
   return (old_value);
 }
 
+/* Bash IntelliSense: what the line readline is about to read is.  Only
+   a command line gets suggestions; a `read -e' reply is data, and so is
+   a here-document body or the inside of a quoted string continued onto
+   a PS2 line.  A further line of an unfinished command is marked as a
+   continuation, which keeps the engine from learning half a command. */
+static int
+bash_sugg_context (void)
+{
+  int ctx, delim;
+
+  if (interactive_shell == 0 || executing_builtin)
+    return 0;
+  ctx = (current_command_line_count > 0) ? SUGG_CTX_CONTINUED : 0;
+  if (parser_state & PST_HEREDOC)
+    return ctx;
+  delim = dstack.delimiter_depth ? dstack.delimiters[dstack.delimiter_depth - 1]
+				 : 0;
+  if (ctx && (delim == '\'' || delim == '"'))
+    return ctx;
+  return ctx | SUGG_CTX_ACTIVE;
+}
+
+#if defined (ALIAS)
+/* The software assistant's everyday spellings, defined for interactive
+   shells.  Aliases rather than builtins on purpose: alias expansion is
+   off in scripts, so install(1) and info(1) keep working there.  At the
+   prompt a name is claimed only when nothing else answers to it - no
+   alias, function, builtin or command on $PATH - because an alias hides
+   all of those: "info bash" opened the package database instead of the
+   manual, and "install -m 755 a b" became a package install.
+   BASH_PKG_ALIASES=0 defines none of them. */
+static void
+bash_define_pkg_aliases (void)
+{
+  static const char * const pkg_aliases[][2] =
+    {
+      { "install", "pkg install" },
+      { "update", "pkg update" },
+      { "delete", "pkg delete" },
+      { "info", "pkg info" },
+      { "download", "pkg download" },
+      /* a spelling people reach for often enough to honour */
+      { "delet", "pkg delete" },
+      { 0, 0 }
+    };
+  char *pv, *path;
+  int i;
+
+  pv = get_string_value ("BASH_PKG_ALIASES");
+  if (pv && strcmp (pv, "0") == 0)
+    return;
+  for (i = 0; pkg_aliases[i][0]; i++)
+    {
+      if (find_alias (pkg_aliases[i][0]) ||
+	  find_function (pkg_aliases[i][0]) ||
+	  find_shell_builtin (pkg_aliases[i][0]))
+	continue;
+      path = find_user_command (pkg_aliases[i][0]);
+      if (path)
+	{
+	  free (path);
+	  continue;
+	}
+      add_alias (pkg_aliases[i][0], pkg_aliases[i][1]);
+    }
+}
+#endif
+
 /* Called once from parse.y if we are going to use readline. */
 void
 initialize_readline (void)
@@ -519,6 +587,12 @@ initialize_readline (void)
 
   rl_add_defun ("dynamic-complete-history", dynamic_complete_history, -1);
   rl_add_defun ("dabbrev-expand", bash_dabbrev_expand, -1);
+
+  /* Bash IntelliSense: name the popup's key commands before the init
+     file is read, so ~/.inputrc can bind them.  Interactive shells
+     only: `bind -l' in a script lists what upstream lists. */
+  if (interactive_shell)
+    sugg_register_functions ();
 
   /* Bind defaults before binding our custom shell keybindings. */
   if (RL_ISSTATE(RL_STATE_INITIALIZED) == 0)
@@ -644,10 +718,18 @@ initialize_readline (void)
     posix_readline_initialize (1);
 #endif
 
-  /* Bash IntelliSense: enable the interactive suggestion popup and
-     seed the command matcher with builtin and reserved-word names so
-     they are suggested alongside $PATH executables. */
-  sugg_initialize ();
+  /* Bash IntelliSense: the suggestion popup belongs to the interactive
+     command line.  initialize_readline also runs for `bind' and
+     `read -e' in scripts, which must see exactly what upstream Bash
+     shows them, so nothing here happens unless the shell is
+     interactive.  The matcher learns the enabled builtins and the
+     reserved words, so they are suggested alongside $PATH
+     executables. */
+  if (interactive_shell)
+    {
+      sugg_set_context_hook (bash_sugg_context);
+      sugg_initialize ();
+    }
   if (sugg_enabled_p ())
     {
       static const char * const rwords[] =
@@ -659,40 +741,17 @@ initialize_readline (void)
       int i;
 
       for (i = 0; i < num_shell_builtins; i++)
-	if (shell_builtins[i].name)
+	if (shell_builtins[i].name &&
+	    (shell_builtins[i].flags & BUILTIN_ENABLED))
 	  sugg_add_command (shell_builtins[i].name);
       for (i = 0; rwords[i]; i++)
 	sugg_add_command (rwords[i]);
+    }
 
 #if defined (ALIAS)
-      /* The software assistant's everyday spellings.  These are
-	 aliases, not builtins, on purpose: install(1) from coreutils
-	 and info(1) from texinfo keep working in scripts, in pipes
-	 and under "command", because alias expansion is off in
-	 non-interactive shells.  BASH_PKG_ALIASES=0 disables them. */
-      {
-	char *pv;
-
-	pv = get_string_value ("BASH_PKG_ALIASES");
-	if (pv == 0 || strcmp (pv, "0") != 0)
-	  {
-	    if (find_alias ("install") == 0)
-	      add_alias ("install", "pkg install");
-	    if (find_alias ("update") == 0)
-	      add_alias ("update", "pkg update");
-	    if (find_alias ("delete") == 0)
-	      add_alias ("delete", "pkg delete");
-	    if (find_alias ("info") == 0)
-	      add_alias ("info", "pkg info");
-	    if (find_alias ("download") == 0)
-	      add_alias ("download", "pkg download");
-	    /* a spelling people reach for often enough to honour */
-	    if (find_alias ("delet") == 0)
-	      add_alias ("delet", "pkg delete");
-	  }
-      }
+  if (interactive_shell)
+    bash_define_pkg_aliases ();
 #endif
-    }
 
   bash_readline_initialized = 1;
 }

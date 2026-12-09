@@ -82,6 +82,25 @@ extern void sugg_initialize (void);
    addition to $PATH executables). */
 extern void sugg_add_command (const char *name);
 
+/* What the application is reading a line for.  Readline cannot tell a
+   command line from a `read -e' reply or a here-document body; the
+   application can, and says so through the hook below, which is asked
+   once at the start of every line.  Without a hook every line is an
+   active, complete command line. */
+#define SUGG_CTX_ACTIVE		0x01	/* show suggestions on this line */
+#define SUGG_CTX_CONTINUED	0x02	/* the line continues an unfinished
+					   command (a PS2 line) */
+
+typedef int sugg_context_func_t (void);
+
+extern void sugg_set_context_hook (sugg_context_func_t *);
+
+/* Register the engine's key commands by name (intellisense-previous,
+   intellisense-accept-line, ...) so inputrc and `bind' can refer to
+   them.  Call before rl_initialize reads the init file.  Does nothing
+   when BASH_INTELLISENSE disables the feature. */
+extern void sugg_register_functions (void);
+
 /* Returns non-zero when the suggestion engine is active for this
    session. */
 extern int sugg_enabled_p (void);

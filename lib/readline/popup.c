@@ -19,10 +19,22 @@
 
    The popup is rendered with plain VT100/ECMA-48 control sequences on
    the lines below the readline edit line.  No alternate screen, no
-   curses, no subprocesses.  The cursor position is obtained with a
-   DSR ("\033[6n") round trip; terminals that do not answer cause the
-   feature to disable itself for the rest of the session, leaving the
-   shell fully functional. */
+   curses, no subprocesses, and no questions to the terminal.
+
+   Every position is relative to readline's own model of the display:
+   _rl_last_v_pos and _rl_last_c_pos say where the cursor is inside the
+   edit area and _rl_vis_botlin which row of it is the last.  The popup
+   occupies the rows directly below that last row.  A frame moves down
+   to it, makes room with newlines (which scroll the screen when the
+   edit line sits at the bottom, carrying the edit line up with it),
+   draws, and climbs back by the number of rows it went down.  Readline
+   tracks its own cursor the same relative way, so a scroll never
+   leaves the two disagreeing.
+
+   This replaced a cursor-position (DSR, ESC[6n) round trip per frame.
+   That cost one terminal round trip per keystroke, which is visible
+   over ssh, and a reply arriving after its timeout was read as typed
+   input: "[12;5R" appeared in the edit line and ran with it. */
 
 #define READLINE_LIBRARY
 
@@ -50,12 +62,17 @@
 #  include <wchar.h>
 #endif
 
-#include "posixselect.h"
+#include <ctype.h>
+#if defined (HANDLE_MULTIBYTE)
+#  include <wctype.h>
+#endif
+
+#include "rldefs.h"
 #include "readline.h"
 #include "rlshell.h"
+#include "rlprivate.h"
 #include "xmalloc.h"
 #include "popup.h"
-#include "descriptions.h"
 
 /* Maximum number of screen columns the popup may occupy. */
 #define SUGG_LABEL_MAX	48	/* longest label column allowed */
@@ -70,15 +87,12 @@
 #define POPUP_MAX_WIDTH		60
 #define POPUP_MIN_WIDTH		16
 
-/* Session state. */
-static int popup_disabled = 0;		/* terminal refused to cooperate */
-static int dsr_failures = 0;		/* consecutive cursor-query timeouts */
-#define DSR_MAX_FAILURES 3
+/* What is on the screen.  Rows are counted from the first row of the
+   edit area, the coordinate readline's _rl_last_v_pos uses, so they stay
+   valid when the screen scrolls: everything moves together. */
 static int popup_on_screen = 0;		/* a popup is currently drawn */
-static int last_start_row = 0;		/* geometry of the popup on screen */
-static int last_nrows = 0;
-static int last_start_col = 0;
-static int last_width = 0;
+static int pop_top = 0;			/* first popup row */
+static int pop_rows = 0;		/* rows the popup occupies */
 static int win_first = 0;		/* first visible item (scroll window) */
 
 /* Growable output buffer: the whole popup is emitted with one write(2)
@@ -109,17 +123,29 @@ out_str (const char *s)
   out_mem (s, strlen (s));
 }
 
-/* Append the cursor-position sequence for (ROW, COL), 1-based. */
+/* Relative cursor motion.  CUU/CUD/CUF treat a count of 0 as 1, so a
+   zero move emits nothing.  The count is always written out: tests
+   recognise the end of a frame by the parameterised CUU, which readline
+   itself never sends (it moves up one row at a time). */
 static void
-out_goto (int row, int col)
+out_move (int n, int final)
 {
   char seq[32];
 
-  sprintf (seq, "\033[%d;%dH", row, col);
+  if (n <= 0)
+    return;
+  sprintf (seq, "\033[%d%c", n, final);
   out_str (seq);
 }
 
-/* Flush the output buffer to the terminal with a single write. */
+#define out_up(n)	out_move ((n), 'A')
+#define out_down(n)	out_move ((n), 'B')
+#define out_right(n)	out_move ((n), 'C')
+
+/* Flush the output buffer to the terminal with a single write.
+   Readline writes through stdio and this bypasses it, so readline's
+   buffered output goes first: every relative move here starts from
+   where readline's last output left the cursor. */
 static void
 out_flush (void)
 {
@@ -127,6 +153,8 @@ out_flush (void)
   size_t off;
   ssize_t r;
 
+  if (rl_outstream)
+    fflush (rl_outstream);
   fd = rl_outstream ? fileno (rl_outstream) : 1;
   for (off = 0; off < obuf_len; )
     {
@@ -276,150 +304,179 @@ static const char * const icon_ascii[SUGG_ICON_MAX] =
 #define ICON_ASCII_WIDTH 5
 
 /* ---------------------------------------------------------------- */
-/*		      Cursor position (DSR)			    */
+/*		       Terminal-safe text				    */
 /* ---------------------------------------------------------------- */
 
-/* Ask the terminal where the cursor is.  Returns 0 and fills ROW/COL
-   (1-based) on success, -1 on failure.
+/* Room for the longest name the popup shows after escaping: a file name
+   is at most NAME_MAX (255) bytes and every byte may grow to two ("^X"),
+   and a history line is cut to fit. */
+#define SAFE_MAX	1024
 
-   Everything read here that is not part of the DSR answer belongs to
-   the user, so every such byte is pushed back into readline's input
-   queue with rl_stuff_char.  That includes the bytes of a *partial*
-   escape sequence that turned out not to be the reply: an arrow key
-   (ESC [ A) or, worse, a bracketed-paste introducer (ESC [ 2 0 0 ~)
-   arriving while this round trip is in flight.  Dropping those used to
-   lose the keypress outright, and swallowing ESC[200~ meant readline
-   never entered paste mode, so a pasted newline ran as accept-line and
-   the paste executed itself.
+/* Return S made safe to write to the terminal: S itself when it is
+   plain printable ASCII (the common case, no copy), otherwise a copy in
+   BUF with control characters shown as ^X, DEL as ^?, and bytes or
+   characters the locale cannot print as '?'.
 
-   When the stash fills, stop consuming rather than discarding: bytes
-   left unread stay in the terminal's queue and are read normally
-   later. */
-static int
-query_cursor (int *row, int *col)
+   The popup shows file names exactly as the file system returns them,
+   and a name may contain any byte but '/' and NUL.  Written raw, an
+   escape sequence in a file name was executed by the terminal: it
+   could clear the screen, retitle the window, or move the cursor so
+   that the popup overwrote the edit line.  History lines can carry the
+   same bytes (typed with C-v ESC).  Everything the popup prints from
+   outside its own tables goes through here first; widths are measured
+   on the result, so the frame stays a clean rectangle. */
+static const char *
+safe_text (const char *s, char *buf, size_t bufsz)
 {
-  int ifd, ofd, state, r, c, i, nstash, seq_start;
-  unsigned char ch, stash[256];
-  fd_set rfd;
-  struct timeval tv;
-  ssize_t n;
+  const unsigned char *p;
+  size_t o, left;
+#if defined (HANDLE_MULTIBYTE)
+  mbstate_t st;
+  wchar_t wc;
+  size_t n;
+  int mb;
+#endif
 
-  ifd = rl_instream ? fileno (rl_instream) : 0;
-  ofd = rl_outstream ? fileno (rl_outstream) : 1;
+  for (p = (const unsigned char *)s; *p >= 0x20 && *p < 0x7f; p++)
+    ;
+  if (*p == '\0')
+    return s;
 
-  if (write (ofd, "\033[6n", 4) != 4)
-    return -1;
-
-  state = 0;			/* 0: want ESC, 1: want '[', 2: row, 3: col */
-  r = c = 0;
-  nstash = 0;
-  seq_start = 0;
-
-  for (i = 0; i < 512; i++)
+  o = 0;
+  left = strlen (s);
+#if defined (HANDLE_MULTIBYTE)
+  mb = MB_CUR_MAX > 1;
+  memset (&st, 0, sizeof (st));
+#endif
+  for (p = (const unsigned char *)s; *p && o + 3 < bufsz; )
     {
-      if (nstash >= (int)sizeof (stash))
-	break;			/* no room to keep it: leave it in the queue */
-
-      FD_ZERO (&rfd);
-      FD_SET (ifd, &rfd);
-      tv.tv_sec = 0;
-      tv.tv_usec = 250000;	/* 250 ms overall budget per byte */
-      if (select (ifd + 1, &rfd, 0, 0, &tv) <= 0)
-	break;
-      n = read (ifd, &ch, 1);
-      if (n != 1)
-	break;
-
-      stash[nstash++] = ch;	/* keep every byte until it is claimed */
-
-      switch (state)
+      if (*p < 0x20 || *p == 0x7f)
 	{
-	case 0:
-	  if (ch == 033)
-	    {
-	      seq_start = nstash - 1;
-	      state = 1;
-	    }
-	  break;
-	case 1:
-	  if (ch == '[')
-	    state = 2;
-	  else if (ch == 033)
-	    seq_start = nstash - 1;	/* restart on the new ESC */
-	  else
-	    state = 0;
-	  break;
-	case 2:
-	  if (ch >= '0' && ch <= '9')
-	    r = r * 10 + (ch - '0');
-	  else if (ch == ';')
-	    state = 3;
-	  else if (ch == 033)
-	    {
-	      seq_start = nstash - 1;
-	      state = 1;
-	      r = c = 0;
-	    }
-	  else
-	    {
-	      state = 0;
-	      r = c = 0;
-	    }
-	  break;
-	case 3:
-	  if (ch >= '0' && ch <= '9')
-	    c = c * 10 + (ch - '0');
-	  else if (ch == 'R')
-	    {
-	      /* The reply is stash[seq_start..nstash-1]; everything
-		 before it is the user's input and goes back. */
-	      for (i = 0; i < seq_start; i++)
-		rl_stuff_char (stash[i]);
-	      *row = (r > 0) ? r : 1;
-	      *col = (c > 0) ? c : 1;
-	      return 0;
-	    }
-	  else if (ch == 033)
-	    {
-	      seq_start = nstash - 1;
-	      state = 1;
-	      r = c = 0;
-	    }
-	  else
-	    {
-	      state = 0;
-	      r = c = 0;
-	    }
-	  break;
+	  buf[o++] = '^';
+	  buf[o++] = (*p == 0x7f) ? '?' : (char)(*p + '@');
+	  p++;
+	  left--;
+	  continue;
 	}
+      if (*p < 0x80)
+	{
+	  buf[o++] = (char)*p++;
+	  left--;
+	  continue;
+	}
+#if defined (HANDLE_MULTIBYTE)
+      if (mb)
+	{
+	  n = mbrtowc (&wc, (const char *)p, left, &st);
+	  if (n == (size_t)-1 || n == (size_t)-2 || n == 0 || iswprint (wc) == 0)
+	    {
+	      buf[o++] = '?';
+	      p++;
+	      left--;
+	      memset (&st, 0, sizeof (st));
+	      continue;
+	    }
+	  if (o + n + 1 > bufsz)
+	    break;
+	  memcpy (buf + o, p, n);
+	  o += n;
+	  p += n;
+	  left -= n;
+	  continue;
+	}
+#endif
+      buf[o++] = isprint (*p) ? (char)*p : '?';
+      p++;
+      left--;
     }
+  buf[o] = '\0';
+  return buf;
+}
 
-  for (i = 0; i < nstash; i++)
-    rl_stuff_char (stash[i]);
-  return -1;
+/* ---------------------------------------------------------------- */
+/*		       Position and erasing				    */
+/* ---------------------------------------------------------------- */
+
+/* The cursor's screen column, used only to place the popup under the
+   word being completed.  Readline keeps _rl_last_c_pos as a screen
+   column in multibyte locales but as a buffer index in single-byte
+   ones, where on the prompt's row it also counts the prompt's invisible
+   bytes (the colour escapes between \001 and \002).  An estimate that is
+   off for an unusual prompt only shifts the popup sideways; the cursor
+   itself is always returned with DECSC/DECRC, never by column. */
+static int
+cursor_column (void)
+{
+  int col, invis;
+  const char *p;
+
+  col = _rl_last_c_pos;
+#if defined (HANDLE_MULTIBYTE)
+  if (MB_CUR_MAX > 1 && rl_byte_oriented == 0)
+    return (col > 0) ? col : 0;
+#endif
+  if (_rl_last_v_pos == 0 && rl_prompt)
+    {
+      p = strrchr (rl_prompt, '\n');
+      p = p ? p + 1 : rl_prompt;
+      for (invis = 0; *p; p++)
+	if (*p == RL_PROMPT_START_IGNORE)
+	  {
+	    for (p++; *p && *p != RL_PROMPT_END_IGNORE; p++)
+	      invis++;
+	    if (*p == '\0')
+	      break;
+	  }
+      col -= invis;
+    }
+  return (col > 0) ? col : 0;
+}
+
+/* Erase rows FIRST..LAST of the edit-area coordinate system with the
+   cursor on row CUR, and put the cursor back exactly where it was.
+   DECSC/DECRC (ESC 7 / ESC 8) restore the column without anyone having
+   to know it, which matters because readline's own idea of the column
+   is not a screen column in every locale (see cursor_column). */
+static void
+erase_rows (int cur, int first, int last)
+{
+  int i;
+
+  if (first > last)
+    return;
+  out_str ("\0337");
+  out_down (first - cur);
+  for (i = first; i <= last; i++)
+    {
+      if (i > first)
+	out_str ("\033[B");
+      out_str ("\033[2K");
+    }
+  out_str ("\0338");
+  out_flush ();
 }
 
 /* ---------------------------------------------------------------- */
 /*			   Public API				    */
 /* ---------------------------------------------------------------- */
 
-/* Non-zero if the popup renderer is usable on this terminal. */
+/* The renderer asks the terminal nothing, so it works wherever the edit
+   line itself does.  Kept so callers need not know that. */
 int
 sugg_popup_usable (void)
 {
-  return popup_disabled == 0;
+  return 1;
 }
 
 /* Forget any remembered on-screen popup without touching the terminal.
-   Used after a resize: the rows the popup occupied have been reflowed
-   or discarded by the terminal, so erasing them at the old coordinates
-   would scribble over whatever is there now. */
+   Used after a resize, where the rows the popup occupied have been
+   reflowed or discarded by the terminal, and at the start of each line,
+   where the rows belong to whatever the last command printed. */
 void
 sugg_popup_forget (void)
 {
   popup_on_screen = 0;
-  last_nrows = 0;
-  last_start_row = last_start_col = last_width = 0;
+  pop_top = pop_rows = 0;
   win_first = 0;
 }
 
@@ -430,28 +487,86 @@ sugg_popup_visible (void)
   return popup_on_screen;
 }
 
-/* Erase the popup if one is currently on the screen. */
+/* Erase the popup if one is currently on the screen.  Rows the edit
+   area has grown into since the popup was drawn now hold the user's
+   text and are left alone. */
 void
 sugg_popup_clear (void)
 {
-  int row, col, i;
+  int first;
 
-  if (popup_on_screen == 0 || popup_disabled)
+  if (popup_on_screen == 0)
     return;
-  if (query_cursor (&row, &col) != 0)
-    {
-      popup_on_screen = 0;
-      return;
-    }
-  for (i = 0; i < last_nrows; i++)
-    {
-      out_goto (last_start_row + i, 1);
-      out_str ("\033[2K");
-    }
-  out_goto (row, col);
+  first = (pop_top > _rl_vis_botlin) ? pop_top : _rl_vis_botlin + 1;
+  erase_rows (_rl_last_v_pos, first, pop_top + pop_rows - 1);
+  sugg_popup_forget ();
+}
+
+/* See popup.h.  Readline believed the rows below its edit area were
+   blank, so when the line wraps into a popup row it paints the text and
+   leaves whatever lies to the right of it.  Rows wholly inside the
+   wrapped text are overwritten end to end; only the last edit row can
+   keep a tail of the popup. */
+int
+sugg_popup_overlap (void)
+{
+  return popup_on_screen && pop_top <= _rl_vis_botlin &&
+	 _rl_vis_botlin < pop_top + pop_rows;
+}
+
+/* See popup.h. */
+void
+sugg_popup_erase_eol (void)
+{
+  out_str ("\033[K");
   out_flush ();
-  popup_on_screen = 0;
-  last_nrows = 0;
+}
+
+/* See popup.h. */
+void
+sugg_popup_trim (void)
+{
+  int bottom;
+
+  if (popup_on_screen == 0 || pop_top > _rl_vis_botlin)
+    return;
+  bottom = pop_top + pop_rows;
+  if (bottom <= _rl_vis_botlin + 1)
+    sugg_popup_forget ();
+  else
+    {
+      pop_rows = bottom - (_rl_vis_botlin + 1);
+      pop_top = _rl_vis_botlin + 1;
+    }
+}
+
+/* See popup.h.  By the time this runs readline has already finished the
+   line: _rl_vis_botlin is zero and the cursor has moved to the last edit
+   row (Ctrl-C, EOF) or below it (accept-line).  Either way it is at or
+   above the first popup row, and the rows from there down are erased so
+   that what the command prints next does not land among stale menu
+   rows. */
+void
+sugg_popup_end_line (int below)
+{
+  int cur, first;
+
+  if (popup_on_screen == 0)
+    return;
+  cur = _rl_last_v_pos + (below ? 1 : 0);
+  first = (pop_top > cur) ? pop_top : cur;
+  erase_rows (cur, first, pop_top + pop_rows - 1);
+  sugg_popup_forget ();
+}
+
+/* See popup.h.  Used after a resize: the terminal has reflowed the rows
+   and the popup's remains are somewhere below the edit area, which is
+   the last thing on the screen while a line is being read. */
+void
+sugg_popup_erase_below (void)
+{
+  out_str ("\033[J");
+  out_flush ();
 }
 
 /* ---- flat theme (zsh-menu style) --------------------------------- */
@@ -794,7 +909,6 @@ scroll_row_kind (const scrollbar_t *sb, int i)
    size, and no measurement here has to know about scrolling. */
 typedef struct flat_layout
 {
-  int start_row, start_col;	/* Y, X of the first row (1-based)   */
   int width, height;		/* the whole box                     */
   int name_col;			/* columns reserved for names        */
   int desc_col;			/* columns reserved for descriptions */
@@ -803,10 +917,8 @@ typedef struct flat_layout
 }
 flat_layout_t;
 
-/* Measure the result set and fit it to the terminal.  Fills the
-   content fields of LO (start_row/start_col are set later, once the
-   cursor position is known) and returns 0, or -1 when not even a
-   minimal frame fits.
+/* Measure the result set and fit it to the terminal.  Fills LO and
+   returns 0, or -1 when not even a minimal frame fits.
 
    Called on every draw, so it makes exactly one pass over the items
    and allocates nothing.  The widths come from the whole result set
@@ -817,16 +929,17 @@ compute_flat_layout (const sugg_item_t *items, int count, int tcols,
 		     int iconw, int visible, flat_layout_t *lo)
 {
   int i, w, name_col, desc_col, chrome, limit, avail;
+  char buf[SAFE_MAX];
 
   name_col = 1;
   desc_col = 0;
   for (i = 0; i < count; i++)
     {
-      w = display_width (items[i].text) +
+      w = display_width (safe_text (items[i].text, buf, sizeof (buf))) +
 	  (dirish_icon (items[i].icon) ? 1 : 0);
       if (w > name_col)
 	name_col = w;
-      w = display_width (item_label (&items[i]));
+      w = display_width (safe_text (item_label (&items[i]), buf, sizeof (buf)));
       if (w > desc_col)
 	desc_col = w;
     }
@@ -860,7 +973,6 @@ compute_flat_layout (const sugg_item_t *items, int count, int tcols,
   lo->visible = visible;
   lo->width = chrome + name_col + desc_col;
   lo->height = visible;
-  lo->start_row = lo->start_col = 1;
   return 0;
 }
 
@@ -906,13 +1018,14 @@ static void
 emit_flat_row (const sugg_item_t *it, int selected,
 	       const flat_layout_t *lo, int unicode, int scroll)
 {
-  const char *text = it->text;
+  const char *text;
   int icon = it->icon;
   const char *istr;
-  char name[300], desc[256];
+  char sbuf[SAFE_MAX], name[SAFE_MAX + 2], lbuf[SAFE_MAX], desc[256];
   size_t tl;
   int nw, dw, nb, i, iw, ifield = lo->icon_field;
 
+  text = safe_text (it->text, sbuf, sizeof (sbuf));
   tl = strlen (text);
   if (tl > sizeof (name) - 2)
     tl = sizeof (name) - 2;
@@ -925,7 +1038,8 @@ emit_flat_row (const sugg_item_t *it, int selected,
   name[nb] = '\0';
   nw = display_width (name);
 
-  dw = fit_label (item_label (it), lo->desc_col, desc, sizeof (desc));
+  dw = fit_label (safe_text (item_label (it), lbuf, sizeof (lbuf)),
+		 lo->desc_col, desc, sizeof (desc));
 
   if (selected)
     out_str ("\033[48;5;253m\033[38;5;235m");
@@ -992,7 +1106,9 @@ emit_flat_row (const sugg_item_t *it, int selected,
   else
     out_str (scroll == SCROLL_THUMB ? "\033[0m\033[48;5;250m \033[0m"
 				    : "\033[0m\033[48;5;238m \033[0m");
-  out_str ("\033[0K");
+  /* No erase-to-end-of-line here: the row was cleared before it was
+     drawn, and EL issued with the cursor parked on the last column (a
+     frame flush with the right edge) erases that column's character. */
 }
 
 /* Append one popup content row: "| <icon> <text><pad> |".  Terminals
@@ -1007,14 +1123,25 @@ emit_flat_row (const sugg_item_t *it, int selected,
    column to spare, so the thumb is drawn over the right border itself:
    the frame keeps its width and the bar reads as a thickening of the
    edge it already has.  SCROLL_TRACK is the plain border, which is
-   exactly the faint groove a track should look like. */
+   exactly the faint groove a track should look like.
+
+   TEXT is clipped to the frame: the inner width is capped at the popup
+   and terminal widths, and an unclipped long name pushed the right
+   border past the edge, where the terminal wrapped it onto the next
+   row. */
 static void
 emit_row (const char *text, int icon, int selected, int inner, int unicode,
 	  int field, int scroll)
 {
   const char *istr;
-  int iw, tw, pad, i;
+  char sbuf[SAFE_MAX], clip[SAFE_MAX];
+  int iw, tw, pad, i, nb;
 
+  text = safe_text (text, sbuf, sizeof (sbuf));
+  nb = bytes_for_cols (text, inner - (field > 0 ? field + 1 : 0));
+  memcpy (clip, text, nb);
+  clip[nb] = '\0';
+  text = clip;
   tw = display_width (text);
 
   out_str (unicode ? "\033[90m\342\224\202\033[0m " : "\033[90m|\033[0m ");
@@ -1045,7 +1172,6 @@ emit_row (const char *text, int icon, int selected, int inner, int unicode,
     out_str (unicode ? " \033[97m\342\226\210\033[0m" : " \033[97m#\033[0m");
   else
     out_str (unicode ? " \033[90m\342\224\202\033[0m" : " \033[90m|\033[0m");
-  out_str ("\033[0K");
 }
 
 /* Append a horizontal border row.  KIND: 0 top, 1 bottom. */
@@ -1069,44 +1195,48 @@ emit_border (int kind, int inner, int unicode)
 	out_str ("-");
       out_str ("+");
     }
-  out_str ("\033[0m\033[0K");
+  out_str ("\033[0m");
 }
 
-/* Draw (or redraw) the popup.  See popup.h for the contract. */
+/* Draw (or redraw) the popup.  See popup.h for the contract.
+
+   The frame is built in one buffer and written with one write(2):
+
+     CUD to the last edit row, IND x rows, CUU back    make room
+     DECSC                                              remember the cursor
+     CUD to the first popup row, then per row:
+       CR, EL(2), CUF start column, the row             draw
+     CUD + EL(2) per row of a taller earlier frame      erase leftovers
+     DECRC                                              back to the cursor
+
+   IND moves down a row and scrolls the screen when the cursor is on the
+   bottom row, carrying the edit area up with it.  Unlike a newline it
+   keeps the column, so after climbing back the cursor is exactly where
+   readline left it, only perhaps higher on the screen, and that is the
+   position DECSC saves.  Nothing after it scrolls, so DECRC returns to
+   it exactly. */
 int
 sugg_popup_draw (sugg_item_t *items, int count, int sel,
 		 int anchor_cols, int reset_window)
 {
-  int trows, tcols, row, col, i, w;
+  int trows, tcols, i, w;
   int unicode, flat, iconw, inner, width, visible, nrows;
-  int start_row, start_col, below, nscroll;
+  int v, botlin, top, avail, start_col, old_bottom;
   flat_layout_t lo = { 0 };	/* only used when FLAT; initialized so the
 				   box theme's path cannot read it stale */
   scrollbar_t sb = { 0, 0 };
-  char seq[32];
+  char buf[SAFE_MAX];
 
-  if (popup_disabled || count <= 0)
+  if (count <= 0)
     return -1;
-
-  fflush (rl_outstream);
-
-  if (query_cursor (&row, &col) != 0)
-    {
-      /* One slow or lost reply (a loaded machine, heavy paste input)
-	 only skips this frame; the feature is disabled for the
-	 session after several consecutive failures, which indicates a
-	 terminal that genuinely does not answer DSR. */
-      if (++dsr_failures >= DSR_MAX_FAILURES)
-	{
-	  popup_disabled = 1;
-	  popup_on_screen = 0;
-	}
-      return -1;
-    }
-  dsr_failures = 0;
 
   rl_get_screen_size (&trows, &tcols);
   if (trows < 5 || tcols < POPUP_MIN_WIDTH)
+    return -1;
+
+  v = _rl_last_v_pos;
+  botlin = _rl_vis_botlin;
+  if (v < 0 || v > botlin)
     return -1;
 
   unicode = utf8_locale_p ();
@@ -1122,10 +1252,12 @@ sugg_popup_draw (sugg_item_t *items, int count, int sel,
      currently reserves no icon column. */
   iconw = 0;
 
-  /* Scrolling window over the candidate list. */
+  /* The frame may scroll the screen to make room, but the edit area has
+     to stay on it: rows available are those the edit area leaves. */
+  avail = trows - (botlin + 1) - (flat ? 0 : 2);
   visible = (count < SUGG_POPUP_VISIBLE) ? count : SUGG_POPUP_VISIBLE;
-  if (visible > trows - 3)
-    visible = trows - 3;
+  if (visible > avail)
+    visible = avail;
   if (visible < 1)
     return -1;
   if (reset_window)
@@ -1146,13 +1278,6 @@ sugg_popup_draw (sugg_item_t *items, int count, int sel,
      which is why one implementation covers every popup mode. */
   scrollbar_compute (count, visible, win_first, &sb);
 
-  /* Descriptions are resolved lazily, right here, only for the
-     window about to be drawn - not for the whole match list back in
-     suggestion.c, which can run into the hundreds. */
-  for (i = win_first; i < win_first + visible && i < count; i++)
-    if (items[i].icon == SUGG_ICON_CMD && items[i].desc == 0)
-      items[i].desc = sugg_cmd_description (items[i].text);
-
   if (flat)
     {
       /* All measuring happens here, once; the renderer below only
@@ -1169,7 +1294,8 @@ sugg_popup_draw (sugg_item_t *items, int count, int sel,
       inner = (iconw > 0 ? iconw + 1 : 0) + 1;
       for (i = 0; i < count; i++)
 	{
-	  w = (iconw > 0 ? iconw + 1 : 0) + display_width (items[i].text);
+	  w = (iconw > 0 ? iconw + 1 : 0) +
+	      display_width (safe_text (items[i].text, buf, sizeof (buf)));
 	  if (w > inner)
 	    inner = w;
 	}
@@ -1180,90 +1306,49 @@ sugg_popup_draw (sugg_item_t *items, int count, int sel,
       width = inner + 4;	/* border + spaces + inner + space + border */
       nrows = visible + 2;
     }
-  start_col = col - anchor_cols;
-  if (start_col < 1)
-    start_col = 1;
-  if (start_col + width - 1 > tcols)
-    start_col = tcols - width + 1;
-  if (start_col < 1)
-    start_col = 1;
 
-  /* Make room at the bottom of the screen if necessary by scrolling
-     the whole screen up; the edit line moves up with it. */
-  below = trows - row;
-  nscroll = 0;
-  if (below < nrows)
+  start_col = cursor_column () - anchor_cols;
+  if (start_col + width > tcols)
+    start_col = tcols - width;
+  if (start_col < 0)
+    start_col = 0;
+
+  top = botlin + 1;
+  old_bottom = popup_on_screen ? pop_top + pop_rows : top;
+
+  out_down (botlin - v);
+  for (i = 0; i < nrows; i++)
+    out_str ("\033D");
+  out_up (nrows + botlin - v);
+  out_str ("\0337");
+
+  out_down (top - v);
+  for (i = 0; i < nrows; i++)
     {
-      nscroll = nrows - below;
-      if (nscroll >= row)
-	return -1;
-      sprintf (seq, "\033[%dS", nscroll);
-      out_str (seq);
-      row -= nscroll;
-    }
-  start_row = row + 1;
-
-  /* Erase stale rows from a previous, larger or shifted popup: rows
-     the new frame no longer covers, and - when the frame moved
-     column or changed width - the full width of the rows it reuses,
-     so no fragment of the old frame survives left of the new one. */
-  if (popup_on_screen)
-    {
-      int moved = (start_col != last_start_col) || (width != last_width);
-
-      for (i = 0; i < last_nrows; i++)
-	{
-	  int r = last_start_row + i - nscroll;
-
-	  if (r < 1)
-	    continue;
-	  if (r < start_row || r >= start_row + nrows || moved)
-	    {
-	      out_goto (r, 1);
-	      out_str ("\033[2K");
-	    }
-	}
+      if (i > 0)
+	out_str ("\033[B");
+      out_str ("\r\033[2K");
+      out_right (start_col);
+      if (flat)
+	emit_flat_row (&items[win_first + i], (win_first + i) == sel, &lo,
+		       unicode, scroll_row_kind (&sb, i));
+      else if (i == 0 || i == nrows - 1)
+	emit_border (i == 0 ? 0 : 1, inner, unicode);
+      else
+	emit_row (items[win_first + i - 1].text, items[win_first + i - 1].icon,
+		  (win_first + i - 1) == sel, inner, unicode, iconw,
+		  scroll_row_kind (&sb, i - 1));
     }
 
-  /* Draw the menu. */
-  if (flat)
-    {
-      /* The frame's final position is only known now, after the
-	 scroll-into-view step above; the renderer takes everything
-	 else straight from the layout. */
-      lo.start_row = start_row;
-      lo.start_col = start_col;
-      for (i = 0; i < lo.visible; i++)
-	{
-	  out_goto (lo.start_row + i, lo.start_col);
-	  emit_flat_row (&items[win_first + i],
-			 (win_first + i) == sel, &lo, unicode,
-			 scroll_row_kind (&sb, i));
-	}
-    }
-  else
-    {
-      out_goto (start_row, start_col);
-      emit_border (0, inner, unicode);
-      for (i = 0; i < visible; i++)
-	{
-	  out_goto (start_row + 1 + i, start_col);
-	  emit_row (items[win_first + i].text, items[win_first + i].icon,
-		    (win_first + i) == sel, inner, unicode, iconw,
-		    scroll_row_kind (&sb, i));
-	}
-      out_goto (start_row + 1 + visible, start_col);
-      emit_border (1, inner, unicode);
-    }
+  /* Rows of an earlier, taller frame that this one no longer covers. */
+  for (i = top + nrows; i < old_bottom; i++)
+    out_str ("\033[B\033[2K");
 
-  /* Put the cursor back on the edit line. */
-  out_goto (row, col);
+  out_str ("\0338");
   out_flush ();
 
   popup_on_screen = 1;
-  last_start_row = start_row;
-  last_nrows = nrows;
-  last_start_col = start_col;
-  last_width = width;
+  pop_top = top;
+  pop_rows = nrows;
   return 0;
 }

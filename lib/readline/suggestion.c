@@ -56,6 +56,7 @@
 #include "readline.h"
 #include "rlshell.h"
 #include "rlprivate.h"
+#include "history.h"
 #include "tilde.h"
 #include "xmalloc.h"
 
@@ -98,6 +99,23 @@ static rl_voidfunc_t *orig_redisplay = 0;
 static int in_hook = 0;
 static int hist_browsing = 0;		/* browsing history with the arrows */
 
+/* Per-line state.  The application's context hook is asked once per
+   line, at the first redisplay after readline has started reading it;
+   LINE_PENDING_BEGIN is raised whenever readline stops reading (the
+   terminal-teardown wrapper below), which happens on every exit path:
+   accept-line, EOF, Ctrl-C and the rest. */
+static sugg_context_func_t *context_hook = 0;
+static int line_ctx = SUGG_CTX_ACTIVE;
+static int line_pending_begin = 1;
+static rl_voidfunc_t *orig_deprep = 0;
+
+/* The last command line the user accepted, held until the next line
+   starts and the shell has had its chance to put it in the history
+   list.  ACCEPTED_END is history_base + history_length at the moment it
+   was accepted. */
+static char *accepted_line = 0;
+static int accepted_end = 0;
+
 /* A cd popup is a logical browser over the completion region.  PATH is
    used for cache lookups; REL is the raw path below the region start. */
 #define SUGG_DIR_BROWSER_MAX	64
@@ -120,6 +138,7 @@ static int dir_browser_redraw_pending = 0;
 
 /* Defined with the rest of the inline-preview code further down. */
 static void preview_forget (void);
+static int own_command_p (rl_command_func_t *);
 static void preview_put (const char *);
 static void free_items (void);
 static void compute_cd_listing (const char *, const char *, int);
@@ -185,8 +204,11 @@ dir_browser_child_path (const char *path, const char *name)
   return s;
 }
 
+/* Characters that make a file name unsafe to insert bare: the
+   application's own list (Bash sets the one its completion uses), else
+   readline-style defaults. */
 static int
-dir_browser_quote_p (int c)
+file_quote_p (int c)
 {
   const char *chars;
 
@@ -196,43 +218,58 @@ dir_browser_quote_p (int c)
   return strchr (chars, c) != 0;
 }
 
-/* Quote a single path component using the same shell-safe primitive used
-   by Readline's completion code. */
+/* Characters that make a command name unsafe to insert bare.  Narrower
+   than the file-name set on purpose: "[", "[[", "{" and "!" are real
+   command words, and a quoted reserved word is no longer reserved. */
+static int
+command_quote_p (int c)
+{
+  return strchr (" \t\n\\\"'<>;|&()$`*?", c) != 0;
+}
+
+/* S (LEN bytes) as one shell word: unchanged when nothing in it is
+   special to QUOTE_P, otherwise single-quoted.  A name inserted
+   verbatim used to be executed in pieces: a file called "x;id" ran
+   id. */
+static char *
+quote_word (const char *s, size_t len, int (*quote_p) (int))
+{
+  char *raw, *quoted;
+  size_t i;
+
+  raw = (char *)xmalloc (len + 1);
+  memcpy (raw, s, len);
+  raw[len] = '\0';
+  for (i = 0; i < len; i++)
+    if ((*quote_p) ((unsigned char)raw[i]))
+      break;
+  /* A leading '#' starts a comment and a leading '~' a tilde expansion,
+     but both are ordinary inside a word, where the lists above do not
+     need to treat them as special. */
+  if (i == len && len > 0 && (raw[0] == '#' || raw[0] == '~'))
+    i = 0;
+  if (i == len)
+    return raw;
+  quoted = sh_single_quote (raw);
+  xfree (raw);
+  return quoted;
+}
+
+/* Append the quoted form of one path component to OUT at USED. */
 static size_t
 dir_browser_append_component (char *out, size_t used, const char *s,
 			      size_t len)
 {
-  char *raw, *quoted;
+  char *q;
   size_t ql;
-  int i, quote;
 
   if (len == 0)
     return used;
-  raw = (char *)xmalloc (len + 1);
-  memcpy (raw, s, len);
-  raw[len] = '\0';
-  quote = 0;
-  for (i = 0; i < (int)len; i++)
-    if (dir_browser_quote_p ((unsigned char)raw[i]))
-      {
-	quote = 1;
-	break;
-      }
-  if (quote)
-    {
-	quoted = sh_single_quote (raw);
-	ql = strlen (quoted);
-	memcpy (out + used, quoted, ql);
-	used += ql;
-	xfree (quoted);
-    }
-  else
-    {
-	memcpy (out + used, raw, len);
-	used += len;
-    }
-  xfree (raw);
-  return used;
+  q = quote_word (s, len, file_quote_p);
+  ql = strlen (q);
+  memcpy (out + used, q, ql);
+  xfree (q);
+  return used + ql;
 }
 
 /* Return the path inserted at REGION_START.  LEAF is the selected entry;
@@ -536,7 +573,7 @@ compute_command_items (const char *prefix, int plen)
 	    }
 	  items[item_count].text = raw[i];
 	  items[item_count].icon = SUGG_ICON_CMD;
-	  items[item_count].desc = 0;	/* resolved lazily, only for what is actually drawn */
+	  items[item_count].desc = 0;
 	  item_count++;
 	}
     }
@@ -556,7 +593,7 @@ compute_command_items (const char *prefix, int plen)
 	    }
 	  items[item_count].text = cached[i];
 	  items[item_count].icon = SUGG_ICON_CMD;
-	  items[item_count].desc = 0;	/* resolved lazily, only for what is actually drawn */
+	  items[item_count].desc = 0;
 	  item_count++;
 	}
       for (i = n; cached[i]; i++)
@@ -605,6 +642,14 @@ compute_command_items (const char *prefix, int plen)
 	  }
       }
   }
+
+  /* Every description is resolved here, once per candidate list.  The
+     popup measures its description column over the whole list, and
+     resolving only the visible window at draw time made the frame grow
+     wider as the user scrolled onto longer descriptions. */
+  for (i = 0; i < item_count; i++)
+    if (items[i].icon == SUGG_ICON_CMD && items[i].desc == 0)
+      items[i].desc = sugg_cmd_description (items[i].text);
 }
 
 /* Pick the icon for a cached directory entry.  DIRPATH is the parent
@@ -1084,9 +1129,22 @@ compute_items (void)
 	  if (as >= we + 1 && (point == as || line[as] != '-') &&
 	      sugg_arg_type (cmd) == SUGG_ARG_FILE)
 	    {
+	      int i;
+
 	      cur_mode = SUGG_MODE_FILE;
+	      /* The candidates are names inside the argument's directory
+		 part, so only what follows its last '/' is replaced:
+		 accepting under "cat docs/re" keeps "docs/".  Replacing
+		 the whole argument dropped it. */
 	      region_start = as;
-	      anchor_cols = prefix_cols (line + as, point - as);
+	      for (i = point - 1; i >= as; i--)
+		if (line[i] == '/')
+		  {
+		    region_start = i + 1;
+		    break;
+		  }
+	      anchor_cols = prefix_cols (line + region_start,
+					 point - region_start);
 	      compute_file_items (line + as, point - as);
 	      if (item_count == 0)
 		cur_mode = SUGG_MODE_NONE;
@@ -1173,7 +1231,10 @@ compute_items (void)
 /*		       Redisplay hook				    */
 /* ---------------------------------------------------------------- */
 
-/* Non-zero when readline is in a state where a popup makes no sense. */
+/* Non-zero when readline is in a state where a popup makes no sense.
+   Vi command mode is one: ESC there means "leave insert mode", and a
+   menu hanging under the line would swallow none of the keys that
+   follow. */
 static int
 blocked_state_p (void)
 {
@@ -1183,7 +1244,240 @@ blocked_state_p (void)
 	  RL_ISSTATE (RL_STATE_NUMERICARG) ||
 	  RL_ISSTATE (RL_STATE_MACRODEF) ||
 	  RL_ISSTATE (RL_STATE_VIMOTION) ||
-	  RL_ISSTATE (RL_STATE_COMPLETING));
+	  RL_ISSTATE (RL_STATE_COMPLETING) ||
+	  RL_ISSTATE (RL_STATE_SIGHANDLER) ||
+	  VI_COMMAND_MODE ());
+}
+
+/* ---------------------------------------------------------------- */
+/*			   Line lifecycle			    */
+/* ---------------------------------------------------------------- */
+
+/* Record a use of NAME.  The result cache holds command lists already
+   ranked, so it is emptied: otherwise a prefix typed earlier in the
+   session kept its old order however often a command was used since. */
+static void
+note_use (const char *name)
+{
+  sugg_rank_note_use (name);
+  sugg_lru_flush ();
+}
+
+/* Record LINE, a command line the shell has put in its history list,
+   in the session tables behind history suggestions and ranking: the
+   line itself, its command word, and for "cd DIR" the basename of DIR.
+   Session-only and RAM-only.  A line too long for a popup row is not
+   worth offering back, and is never stored cut short. */
+static void
+note_command_line (const char *line)
+{
+  const char *ws, *we, *as, *ae, *bs;
+  char word[256];
+  size_t wl;
+
+  if (strlen (line) < 1024)
+    sugg_rank_note_line (line);
+
+  ws = line;
+  while (whitespace (*ws))
+    ws++;
+  we = ws;
+  while (*we && whitespace (*we) == 0)
+    we++;
+  wl = (size_t)(we - ws);
+  if (wl == 0 || wl >= sizeof (word))
+    return;
+  memcpy (word, ws, wl);
+  word[wl] = '\0';
+  note_use (word);
+
+  /* "cd <dir>": also the target's basename, so the directory popup can
+     float the directories visited most. */
+  if (strcmp (word, "cd") != 0)
+    return;
+  as = we;
+  while (whitespace (*as))
+    as++;
+  ae = as;
+  while (*ae && whitespace (*ae) == 0)
+    ae++;
+  while (ae > as && ae[-1] == '/')
+    ae--;
+  bs = ae;
+  while (bs > as && bs[-1] != '/')
+    bs--;
+  wl = (size_t)(ae - bs);
+  if (wl == 0 || wl >= sizeof (word))
+    return;
+  memcpy (word, bs, wl);
+  word[wl] = '\0';
+  note_use (word);
+}
+
+/* The command the last key wrapper ran on the user's behalf.  Readline
+   records the function it dispatched in rl_last_func once it returns,
+   and several commands compare against that to recognise a repeated
+   key: a second TAB lists the matches, menu-complete moves on to the
+   next one, history-search-backward continues from the last match.
+   With the engine's wrapper recorded there instead, each of them starts
+   over every time - TAB TAB never listed anything and three TABs bound
+   to menu-complete inserted the first match three times.  So once the
+   command has returned, the function that really ran takes the
+   wrapper's place. */
+static rl_command_func_t *delegated = 0;
+
+/* Called after every command: by the redisplay hook, which readline
+   runs once a command returns unless the line is done, and by the
+   deprep hook, which runs when it is. */
+static void
+note_delegate (void)
+{
+  if (delegated && own_command_p (rl_last_func))
+    rl_last_func = delegated;
+  delegated = 0;
+}
+
+/* Settle the last accepted line against the shell's history list.  The
+   engine learns from a line only if the shell kept it: a line left out
+   by HISTCONTROL=ignorespace, HISTIGNORE or "set +o history" leaves no
+   trace here either.  Recording every line at RETURN, as before, meant
+   a command typed with a leading space to keep it out of the history -
+   a password on a command line, say - came back as a suggestion.
+
+   The list grew by one: that entry is the line as the shell stored it
+   (after history expansion).  It did not grow but its last entry is the
+   line: ignoredups or erasedups folded it into an existing entry.
+   Anything else: the shell did not keep it. */
+static void
+history_settle (void)
+{
+  HIST_ENTRY *h;
+  int end;
+
+  end = history_base + history_length;
+  h = (history_length > 0) ? history_get (end - 1) : (HIST_ENTRY *)0;
+  if (h == 0 || h->line == 0)
+    return;
+  if (end == accepted_end + 1 ||
+      (end == accepted_end && strcmp (h->line, accepted_line) == 0))
+    note_command_line (h->line);
+}
+
+/* The application has started reading a new line: ask what it is,
+   settle the line accepted before it, and drop everything that belonged
+   to that earlier line.  The screen rows below the prompt now hold
+   whatever the last command printed, so no popup is assumed there. */
+static void
+line_begin (void)
+{
+  int ctx;
+
+  line_pending_begin = 0;
+  ctx = context_hook ? (*context_hook) () : SUGG_CTX_ACTIVE;
+
+  /* A line that turns out to be the first of a multi-line command (the
+     next one is a continuation) is not complete in the history yet, and
+     is not learned from. */
+  if (accepted_line)
+    {
+      if ((ctx & SUGG_CTX_CONTINUED) == 0)
+	history_settle ();
+      xfree (accepted_line);
+      accepted_line = 0;
+    }
+
+  line_ctx = ctx;
+
+  /* Once per line, never per keystroke: a program the last command
+     installed or removed is offered, or no longer offered, from here on.
+     One stat per $PATH directory. */
+  if (ctx & SUGG_CTX_ACTIVE)
+    sugg_matcher_revalidate ();
+
+  sugg_popup_forget ();
+  free_items ();
+  item_sel = -1;
+  sel_explicit = 0;
+  cur_mode = SUGG_MODE_NONE;
+  region_start = anchor_cols = 0;
+  xfree (cur_sig);
+  cur_sig = 0;
+  xfree (suppress_sig);
+  suppress_sig = 0;
+  pending_suppress = 0;
+  hist_browsing = 0;
+  dir_browser_reset ();
+  preview_forget ();
+}
+
+/* Wrapper around readline's terminal teardown, which runs at the end of
+   every readline call and when a signal interrupts one.  It is the one
+   point every way out of a line passes: accept-line and its relatives,
+   EOF, Ctrl-C, and Bash's edit-and-execute-command, so the popup is
+   erased here rather than in the RETURN binding alone, which left it on
+   the screen under the output of a line accepted any other way. */
+static void
+sugg_deprep_hook (void)
+{
+  int accepted, below;
+
+  note_delegate ();
+  if (sugg_session_enabled)
+    {
+      accepted = RL_ISSTATE (RL_STATE_DONE) &&
+		 RL_ISSTATE (RL_STATE_SIGHANDLER) == 0 && rl_eof_found == 0;
+      /* accept-line leaves the cursor on the row below the edit area,
+	 unless it erased an empty line instead; every other exit leaves
+	 it on the last edit row. */
+      below = accepted && _rl_echoing_p &&
+	      (rl_erase_empty_line == 0 || rl_point != 0 || rl_end != 0);
+      sugg_popup_end_line (below);
+
+      if (accepted && (line_ctx & SUGG_CTX_ACTIVE) &&
+	  (line_ctx & SUGG_CTX_CONTINUED) == 0 &&
+	  rl_line_buffer && rl_end > 0)
+	{
+	  xfree (accepted_line);
+	  accepted_line = (char *)xmalloc ((size_t)rl_end + 1);
+	  memcpy (accepted_line, rl_line_buffer, (size_t)rl_end);
+	  accepted_line[rl_end] = '\0';
+	  accepted_end = history_base + history_length;
+	}
+      xfree (cur_sig);
+      cur_sig = 0;
+      line_pending_begin = 1;
+    }
+  if (orig_deprep)
+    (*orig_deprep) ();
+}
+
+/* Readline has just repainted the line.  When the line wrapped into rows
+   the popup occupied, readline believed those rows were blank and left
+   the popup's tail to the right of its text on the last row: erase it
+   from the end of the text, then hand those rows to the edit area. */
+static void
+sync_popup (void)
+{
+  int save;
+
+  if (sugg_popup_overlap ())
+    {
+      if (rl_point == rl_end)
+	sugg_popup_erase_eol ();
+      else
+	{
+	  /* Let readline itself put the cursor after the last character,
+	     wherever tabs, control characters and wide characters have
+	     put that, then put it back. */
+	  save = rl_point;
+	  rl_point = rl_end;
+	  (*orig_redisplay) ();
+	  sugg_popup_erase_eol ();
+	  rl_point = save;
+	  (*orig_redisplay) ();
+	}
+    }
+  sugg_popup_trim ();
 }
 
 /* ---------------------------------------------------------------- */
@@ -1264,10 +1558,25 @@ debounce_defer_p (void)
 
   /* Already-queued input - a fast typist, an autorepeat, or a paste -
      means this frame is stale before it is drawn.  Both queues matter:
-     readline's own pushback (the popup's DSR probe stuffs unread bytes
-     back there) and the terminal's. */
-  if (_rl_pushed_input_available () || _rl_input_available ())
+     readline's own pushback and the terminal's.  The terminal is polled
+     with a zero timeout: _rl_input_available waits up to
+     _keyboard_input_timeout (100 ms), because it exists to tell a bare
+     ESC from the start of an escape sequence, and calling it here made
+     the effective settle interval three times the configured one.
+     rl_pending_input is the third place a key can wait: rl_insert reads
+     typed-ahead text in one go and hands the first key that is not
+     plain text - the SPC of "cd ", say - back through it, so the frame
+     for "cd" is already stale too. */
+  if (rl_pending_input || _rl_pushed_input_available () ||
+      _rl_input_queued (0))
     return 1;
+
+  /* A keyboard macro feeds readline from memory, so nothing arrives on
+     the terminal and the settle wait below would stall every key of the
+     macro by the full interval.  Skip frames while keys remain; the
+     macro's last key draws. */
+  if (RL_ISSTATE (RL_STATE_MACROINPUT))
+    return (_rl_peek_macro_key () != 0);
 
   /* Input has stopped for the moment; give it the settle interval to
      stay stopped before paying for a redraw. */
@@ -1293,7 +1602,7 @@ static int last_screen_rows = 0, last_screen_cols = 0;
 static void
 handle_resize (void)
 {
-  int rows, cols;
+  int rows, cols, had_popup;
 
   rl_get_screen_size (&rows, &cols);
   if (rows == last_screen_rows && cols == last_screen_cols)
@@ -1301,10 +1610,16 @@ handle_resize (void)
 
   if (last_screen_rows != 0)		/* not the first redisplay */
     {
-      /* The rows the popup occupied have been reflowed by the
-	 terminal; forget them rather than erasing stale coordinates. */
+      /* The rows the popup occupied have been reflowed by the terminal,
+	 so their old coordinates mean nothing.  rl_clear_visible_line
+	 leaves the cursor at the start of the edit area, which readline
+	 is about to repaint; everything below it is what the terminal
+	 made of the popup, and goes. */
+      had_popup = sugg_popup_visible ();
       sugg_popup_forget ();
       rl_clear_visible_line ();
+      if (had_popup)
+	sugg_popup_erase_below ();
       /* The candidate list is still valid, but its frame is not: force
 	 a fresh draw rather than a cheap repaint. */
       xfree (cur_sig);
@@ -1319,7 +1634,8 @@ sugg_redisplay_hook (void)
 {
   char *sig;
 
-  if (sugg_session_enabled)
+  note_delegate ();
+  if (sugg_session_enabled && in_hook == 0)
     handle_resize ();
 
   (*orig_redisplay) ();
@@ -1328,7 +1644,13 @@ sugg_redisplay_hook (void)
     return;
   in_hook = 1;
 
-  if (blocked_state_p ())
+  if (line_pending_begin)
+    line_begin ();
+  sync_popup ();
+
+  /* Not a command line (a `read -e' reply, a here-document body), or a
+     state in which a popup makes no sense. */
+  if ((line_ctx & SUGG_CTX_ACTIVE) == 0 || blocked_state_p ())
     {
       sugg_popup_clear ();
       in_hook = 0;
@@ -1419,11 +1741,122 @@ sugg_redisplay_hook (void)
 /*			  Key commands				    */
 /* ---------------------------------------------------------------- */
 
+/* What each key the engine binds did before it was bound, captured
+   from the keymap once, after the init file has been read.  With no
+   popup on the screen a key does exactly what the user configured: Up
+   still runs history-search-backward, SPC magic-space, TAB
+   menu-complete.  Falling through to hard-coded readline functions
+   overrode all of those. */
+typedef struct sugg_prior_binding
+{
+  Keymap map;			/* top-level keymap it was bound in */
+  const char *seq;		/* the key sequence, a static string */
+  int type;			/* ISFUNC or ISMACR */
+  rl_command_func_t *func;	/* ISFUNC: the command, NULL if unbound */
+  char *macro;			/* ISMACR: a copy of the macro text */
+}
+sugg_prior_binding_t;
+
+#define SUGG_PRIOR_MAX	40
+static sugg_prior_binding_t prior[SUGG_PRIOR_MAX];
+static int nprior = 0;
+
+static const sugg_prior_binding_t *
+prior_lookup (Keymap map, const char *seq, int len)
+{
+  int i;
+
+  for (i = 0; i < nprior; i++)
+    if (prior[i].map == map && (int)strlen (prior[i].seq) == len &&
+	memcmp (prior[i].seq, seq, (size_t)len) == 0)
+      return &prior[i];
+  return 0;
+}
+
+/* Run what the key that invoked us did before the engine bound it.
+   DFLT is used when the engine was reached some other way - a key the
+   user bound to one of its commands by name. */
+static int
+fall_through (rl_command_func_t *dflt, int count, int key)
+{
+  const sugg_prior_binding_t *p;
+  rl_command_func_t *f;
+  int off, r;
+
+  p = 0;
+  if (rl_executing_keyseq && rl_key_sequence_length > 0)
+    {
+      p = prior_lookup (_rl_keymap, rl_executing_keyseq,
+			rl_key_sequence_length);
+      /* A numeric argument typed first (M-3 Up) is recorded as part of
+	 the sequence; look again without it. */
+      if (p == 0 && rl_explicit_arg)
+	{
+	  off = rl_trim_arg_from_keyseq (rl_executing_keyseq,
+					 (size_t)rl_key_sequence_length,
+					 _rl_keymap);
+	  if (off > 0 && off < rl_key_sequence_length)
+	    p = prior_lookup (_rl_keymap, rl_executing_keyseq + off,
+			      rl_key_sequence_length - off);
+	}
+    }
+  if (p && p->type == ISMACR)
+    {
+      /* The macro's keys are dispatched one by one later, each setting
+	 rl_last_func the ordinary way. */
+      if (p->macro)
+	_rl_with_macro_input (savestring (p->macro));
+      return 0;
+    }
+  f = p ? p->func : dflt;
+  if (f == 0)
+    return p ? rl_ding () : 0;	/* the key was unbound */
+  r = (*f) (count, key);
+  delegated = f;		/* see note_delegate */
+  return r;
+}
+
 /* Non-zero when the popup is live and key commands should act on it. */
 static int
 popup_hot_p (void)
 {
   return (sugg_session_enabled && sugg_popup_visible () && item_count > 0);
+}
+
+/* The text that accepting IT writes over the completion region, built
+   in one place so that committing a previewed candidate changes
+   nothing.  Names from the file system and the command search path are
+   quoted when they would not survive as one shell word; curated flags
+   go in as they are.  Directories get a trailing slash, and CHAIN
+   appends the space that hands over to the command's argument
+   context. */
+static char *
+item_insert_text (const sugg_item_t *it, int chain)
+{
+  char *q, *ins;
+  size_t ql;
+
+  if (cur_mode == SUGG_MODE_CD && dir_browser_active)
+    return dir_browser_insert_text (it->text);
+
+  if (cur_mode == SUGG_MODE_CD || cur_mode == SUGG_MODE_FILE)
+    q = quote_word (it->text, strlen (it->text), file_quote_p);
+  else if (cur_mode == SUGG_MODE_CMD)
+    q = quote_word (it->text, strlen (it->text), command_quote_p);
+  else
+    q = savestring (it->text);
+
+  ql = strlen (q);
+  ins = (char *)xmalloc (ql + 2);
+  memcpy (ins, q, ql);
+  xfree (q);
+  if (cur_mode == SUGG_MODE_CD ||
+      (cur_mode == SUGG_MODE_FILE && dir_icon_p (it->icon)))
+    ins[ql++] = '/';
+  else if (chain)
+    ins[ql++] = ' ';
+  ins[ql] = '\0';
+  return ins;
 }
 
 /* Insert the highlighted suggestion into the line, replacing the word
@@ -1433,7 +1866,6 @@ accept_selection (void)
 {
   const sugg_item_t *it;
   char *ins;
-  size_t l;
   int chain;
 
   if (item_sel < 0 || item_sel >= item_count)
@@ -1468,7 +1900,7 @@ accept_selection (void)
 	    {
 	      memcpy (sword, w, wl);
 	      sword[wl] = '\0';
-	      sugg_rank_note_use (sword);
+	      note_use (sword);
 	    }
 	}
 
@@ -1485,28 +1917,7 @@ accept_selection (void)
      Only the edit buffer is touched; nothing is executed here. */
   chain = (cur_mode == SUGG_MODE_CMD &&
 	   sugg_arg_type (it->text) != SUGG_ARG_NONE);
-
-  if (cur_mode == SUGG_MODE_CD && dir_browser_active)
-    ins = dir_browser_insert_text (it->text);
-  else
-    {
-      l = strlen (it->text);
-      ins = (char *)xmalloc (l + 2);
-      memcpy (ins, it->text, l);
-      if (cur_mode == SUGG_MODE_CD ||
-	    (cur_mode == SUGG_MODE_FILE && dir_icon_p (it->icon)))
-	{
-	  ins[l] = '/';
-	  ins[l + 1] = '\0';
-	}
-      else if (chain)
-	{
-	  ins[l] = ' ';
-	  ins[l + 1] = '\0';
-	}
-      else
-	ins[l] = '\0';
-    }
+  ins = item_insert_text (it, chain);
 
   rl_begin_undo_group ();
   rl_delete_text (region_start, rl_point);
@@ -1514,7 +1925,7 @@ accept_selection (void)
   rl_insert_text (ins);
   rl_end_undo_group ();
 
-  sugg_rank_note_use (it->text);
+  note_use (it->text);
   xfree (ins);
 
   if (cur_mode == SUGG_MODE_CD)
@@ -1591,7 +2002,6 @@ preview_show (void)
 {
   const sugg_item_t *it;
   char *ins;
-  size_t l;
 
   if (item_sel < 0 || item_sel >= item_count)
     return;
@@ -1619,23 +2029,7 @@ preview_show (void)
     }
 
   /* Same shape the accept path produces, so committing is a no-op. */
-  if (cur_mode == SUGG_MODE_CD && dir_browser_active)
-    ins = dir_browser_insert_text (it->text);
-  else
-    {
-      l = strlen (it->text);
-      ins = (char *)xmalloc (l + 2);
-      memcpy (ins, it->text, l);
-      if (cur_mode == SUGG_MODE_CD ||
-	    (cur_mode == SUGG_MODE_FILE && dir_icon_p (it->icon)))
-	{
-	  ins[l] = '/';
-	  ins[l + 1] = '\0';
-	}
-      else
-	ins[l] = '\0';
-    }
-
+  ins = item_insert_text (it, 0);
   preview_put (ins);
   xfree (ins);
 }
@@ -1667,7 +2061,7 @@ sugg_cmd_prev (int count, int key)
       return 0;
     }
   hist_browsing = 1;
-  return rl_get_previous_history (count, key);
+  return fall_through (rl_get_previous_history, count, key);
 }
 
 /* Down arrow: highlight the first entry when nothing is highlighted
@@ -1687,25 +2081,25 @@ sugg_cmd_next (int count, int key)
       return 0;
     }
   hist_browsing = 1;
-  return rl_get_next_history (count, key);
+  return fall_through (rl_get_next_history, count, key);
 }
 
 /* SPC and BACKSPACE resume suggestions after history browsing: they
    are the first real edit of a recalled line, and the point at which
-   the user wants to see candidates again.  Both otherwise behave
-   exactly like the readline functions they replace. */
+   the user wants to see candidates again.  Both otherwise do exactly
+   what the keys did before. */
 static int
 sugg_cmd_space (int count, int key)
 {
   hist_browsing = 0;
-  return rl_insert (count, key);
+  return fall_through (rl_insert, count, key);
 }
 
 static int
 sugg_cmd_backspace (int count, int key)
 {
   hist_browsing = 0;
-  return rl_rubout (count, key);
+  return fall_through (rl_rubout, count, key);
 }
 
 /* Right arrow enters a highlighted cd directory; other popup modes keep
@@ -1723,7 +2117,7 @@ sugg_cmd_right (int count, int key)
       accept_selection ();
       return 0;
     }
-  return rl_forward_char (count, key);
+  return fall_through (rl_forward_char, count, key);
 }
 
 /* Left arrow returns to the previous cd browsing frame. */
@@ -1735,7 +2129,7 @@ sugg_cmd_left (int count, int key)
       dir_browser_back ();
       return 0;
     }
-  return rl_backward_char (count, key);
+  return fall_through (rl_backward_char, count, key);
 }
 
 /* TAB: close the popup and run normal readline completion.  Accepting
@@ -1752,7 +2146,7 @@ sugg_cmd_tab (int count, int key)
       xfree (cur_sig);
       cur_sig = 0;
     }
-  return rl_complete (count, key);
+  return fall_through (rl_complete, count, key);
 }
 
 /* Non-zero when accepting the highlighted item would actually change
@@ -1809,7 +2203,8 @@ accept_would_change_p (void)
 /* RETURN: accept the highlighted suggestion into the line when that
    would change it; a second RETURN (popup now suppressed) executes.
    When the suggestion equals what is already typed, execute at once.
-   Executed command names are recorded for the frequency ranking. */
+   What the line teaches the ranking is learned later, once the shell
+   has decided whether to keep it (see history_settle). */
 static int
 sugg_cmd_return (int count, int key)
 {
@@ -1820,81 +2215,15 @@ sugg_cmd_return (int count, int key)
     }
 
   /* Executing: take the popup off the screen first, or the command's
-     output and the next prompt land on top of the stale rows.  The
-     next line starts fresh, not in history-browsing state. */
+     output and the next prompt land on top of the stale rows. */
   hist_browsing = 0;
   sugg_popup_clear ();
-
-  /* Record the command word for frequently-used ranking. */
-  if (rl_line_buffer && rl_end > 0)
-    {
-      int ws = 0, we;
-      char save;
-
-      while (ws < rl_end && whitespace (rl_line_buffer[ws]))
-	ws++;
-      we = ws;
-      while (we < rl_end && whitespace (rl_line_buffer[we]) == 0)
-	we++;
-      /* Count this execution of the whole line, so repeated commands
-	 can be promoted into the popup regardless of how the history
-	 list de-duplicates them.  Copy exactly RL_END bytes: the edit
-	 buffer is not guaranteed to end there, and a stray tail would
-	 file the count under a key nothing ever matches.
-	 Session-only, RAM-only. */
-      {
-	char lbuf[1024];
-	int ll;
-
-	ll = rl_end;
-	if (ll > (int)sizeof (lbuf) - 1)
-	  ll = (int)sizeof (lbuf) - 1;
-	memcpy (lbuf, rl_line_buffer, (size_t)ll);
-	lbuf[ll] = '\0';
-	sugg_rank_note_line (lbuf);
-      }
-
-      if (we > ws)
-	{
-	  save = rl_line_buffer[we];
-	  rl_line_buffer[we] = '\0';
-	  sugg_rank_note_use (rl_line_buffer + ws);
-	  rl_line_buffer[we] = save;
-
-	  /* "cd <dir>": also record the target's basename so the
-	     directory popup can float frequently visited dirs. */
-	  if (we - ws == 2 && rl_line_buffer[ws] == 'c' &&
-	      rl_line_buffer[ws + 1] == 'd')
-	    {
-	      int as = we, ae, bs;
-	      char dsave;
-
-	      while (as < rl_end && whitespace (rl_line_buffer[as]))
-		as++;
-	      ae = as;
-	      while (ae < rl_end && whitespace (rl_line_buffer[ae]) == 0)
-		ae++;
-	      while (ae > as && rl_line_buffer[ae - 1] == '/')
-		ae--;			/* strip trailing slashes */
-	      bs = ae;
-	      while (bs > as && rl_line_buffer[bs - 1] != '/')
-		bs--;			/* basename start */
-	      if (ae > bs)
-		{
-		  dsave = rl_line_buffer[ae];
-		  rl_line_buffer[ae] = '\0';
-		  sugg_rank_note_use (rl_line_buffer + bs);
-		  rl_line_buffer[ae] = dsave;
-		}
-	    }
-	}
-    }
-
-  sugg_popup_clear ();
-  return rl_newline (count, key);
+  return fall_through (rl_newline, count, key);
 }
 
-/* ESC (or ESC ESC): close the popup for the current input state. */
+/* ESC ESC: close the popup for the current input state, restoring what
+   was typed.  With no popup, the keys do what they did before (M-ESC
+   completes in emacs mode). */
 static int
 sugg_cmd_close (int count, int key)
 {
@@ -1909,37 +2238,121 @@ sugg_cmd_close (int count, int key)
       /* Force the hook to store the suppression signature. */
       xfree (cur_sig);
       cur_sig = 0;
+      return 0;
     }
-  return 0;
+  return fall_through ((rl_command_func_t *)0, count, key);
 }
 
 /* ---------------------------------------------------------------- */
 /*			 Initialization				    */
 /* ---------------------------------------------------------------- */
 
+/* Non-zero for the engine's own key commands. */
+static int
+own_command_p (rl_command_func_t *f)
+{
+  return (f == sugg_cmd_prev || f == sugg_cmd_next ||
+	  f == sugg_cmd_right || f == sugg_cmd_left ||
+	  f == sugg_cmd_tab || f == sugg_cmd_return ||
+	  f == sugg_cmd_space || f == sugg_cmd_backspace ||
+	  f == sugg_cmd_close);
+}
+
+/* Bind SEQ to FUNC in MAP, first recording what SEQ did. */
+static void
+bind_key (Keymap map, const char *seq, rl_command_func_t *func)
+{
+  sugg_prior_binding_t *p;
+  rl_command_func_t *f;
+  Keymap sub;
+  int type;
+
+  type = ISFUNC;
+  f = rl_function_of_keyseq_len (seq, strlen (seq), map, &type);
+  if (type == ISKMAP && f)
+    {
+      /* SEQ is also the start of longer sequences; what SEQ alone does
+	 lives in the sub-keymap's ANYOTHERKEY slot. */
+      sub = (Keymap)f;
+      type = sub[ANYOTHERKEY].type;
+      f = sub[ANYOTHERKEY].function;
+    }
+  if (own_command_p (f) == 0 && nprior < SUGG_PRIOR_MAX)
+    {
+      p = &prior[nprior++];
+      p->map = map;
+      p->seq = seq;
+      p->type = type;
+      p->func = (type == ISFUNC) ? f : 0;
+      p->macro = (type == ISMACR && f) ? savestring ((char *)f) : 0;
+    }
+  rl_bind_keyseq_in_map (seq, func, map);
+}
+
 /* Bind the popup key set into MAP. */
 static void
 bind_keys (Keymap map)
 {
-  rl_bind_keyseq_in_map ("\033[A", sugg_cmd_prev, map);
-  rl_bind_keyseq_in_map ("\033OA", sugg_cmd_prev, map);
-  rl_bind_keyseq_in_map ("\033[B", sugg_cmd_next, map);
-  rl_bind_keyseq_in_map ("\033OB", sugg_cmd_next, map);
-  rl_bind_keyseq_in_map ("\033[C", sugg_cmd_right, map);
-  rl_bind_keyseq_in_map ("\033[D", sugg_cmd_left, map);
-  rl_bind_keyseq_in_map ("\033OC", sugg_cmd_right, map);
-  rl_bind_keyseq_in_map ("\033OD", sugg_cmd_left, map);
-  rl_bind_keyseq_in_map ("\t", sugg_cmd_tab, map);
-  rl_bind_keyseq_in_map ("\r", sugg_cmd_return, map);
-  rl_bind_keyseq_in_map ("\n", sugg_cmd_return, map);
-  rl_bind_keyseq_in_map (" ", sugg_cmd_space, map);
-  rl_bind_keyseq_in_map ("\177", sugg_cmd_backspace, map);
-  rl_bind_keyseq_in_map ("\010", sugg_cmd_backspace, map);
-  /* A bare ESC is the fallback of the ESC-prefixed keymap.  Binding it
-     here keeps the longer arrow sequences intact while making a single
-     Escape dismiss the popup after Readline's normal key-sequence wait. */
-  rl_bind_keyseq_in_map ("\033", sugg_cmd_close, map);
-  rl_bind_keyseq_in_map ("\033\033", sugg_cmd_close, map);
+  bind_key (map, "\033[A", sugg_cmd_prev);
+  bind_key (map, "\033OA", sugg_cmd_prev);
+  bind_key (map, "\033[B", sugg_cmd_next);
+  bind_key (map, "\033OB", sugg_cmd_next);
+  bind_key (map, "\033[C", sugg_cmd_right);
+  bind_key (map, "\033[D", sugg_cmd_left);
+  bind_key (map, "\033OC", sugg_cmd_right);
+  bind_key (map, "\033OD", sugg_cmd_left);
+  bind_key (map, "\t", sugg_cmd_tab);
+  bind_key (map, "\r", sugg_cmd_return);
+  bind_key (map, "\n", sugg_cmd_return);
+  bind_key (map, " ", sugg_cmd_space);
+  bind_key (map, "\177", sugg_cmd_backspace);
+  bind_key (map, "\010", sugg_cmd_backspace);
+  /* ESC ESC dismisses, in emacs mode only.  A bare ESC is never bound.
+     In emacs mode it is the Meta prefix: binding it makes readline wait
+     out keyseq-timeout and then treat a slowly typed "ESC f" as two
+     keys.  In vi mode it leaves insert mode, and binding it there left
+     the user unable to leave insert mode at all; the popup is hidden in
+     command mode instead. */
+  if (map == emacs_standard_keymap)
+    bind_key (map, "\033\033", sugg_cmd_close);
+}
+
+/* Non-zero when BASH_INTELLISENSE turns the feature off. */
+static int
+disabled_by_env (void)
+{
+  char *v;
+
+  v = sh_get_env_value ("BASH_INTELLISENSE");
+  return (v && (strcmp (v, "0") == 0 || strcmp (v, "no") == 0 ||
+		strcmp (v, "off") == 0));
+}
+
+/* Public: give the key commands names. */
+void
+sugg_register_functions (void)
+{
+  static int done = 0;
+
+  if (done || disabled_by_env ())
+    return;
+  done = 1;
+  rl_add_defun ("intellisense-previous", sugg_cmd_prev, -1);
+  rl_add_defun ("intellisense-next", sugg_cmd_next, -1);
+  rl_add_defun ("intellisense-forward", sugg_cmd_right, -1);
+  rl_add_defun ("intellisense-backward", sugg_cmd_left, -1);
+  rl_add_defun ("intellisense-complete", sugg_cmd_tab, -1);
+  rl_add_defun ("intellisense-accept-line", sugg_cmd_return, -1);
+  rl_add_defun ("intellisense-self-insert", sugg_cmd_space, -1);
+  rl_add_defun ("intellisense-rubout", sugg_cmd_backspace, -1);
+  rl_add_defun ("intellisense-dismiss", sugg_cmd_close, -1);
+}
+
+/* Public: tell the engine what kind of line is being read. */
+void
+sugg_set_context_hook (sugg_context_func_t *fn)
+{
+  context_hook = fn;
 }
 
 /* Public: non-zero when the engine is active for this session. */
@@ -1963,14 +2376,12 @@ sugg_add_command (const char *name)
 void
 sugg_initialize (void)
 {
-  char *v, *term;
+  char *term;
 
   if (sugg_session_enabled)
     return;
 
-  v = sh_get_env_value ("BASH_INTELLISENSE");
-  if (v && (strcmp (v, "0") == 0 || strcmp (v, "no") == 0 ||
-	    strcmp (v, "off") == 0))
+  if (disabled_by_env ())
     return;
 
   term = sh_get_env_value ("TERM");
@@ -1989,7 +2400,13 @@ sugg_initialize (void)
 					     : rl_redisplay;
       rl_redisplay_function = sugg_redisplay_hook;
     }
+  if (rl_deprep_term_function != sugg_deprep_hook)
+    {
+      orig_deprep = rl_deprep_term_function;
+      rl_deprep_term_function = sugg_deprep_hook;
+    }
 
+  sugg_register_functions ();
   bind_keys (emacs_standard_keymap);
   bind_keys (vi_insertion_keymap);
 
