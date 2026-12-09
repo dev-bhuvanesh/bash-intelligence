@@ -144,6 +144,7 @@ suite cache      "$CC_TEST" "$here/cache_test.c" $CACHE_SRC $DATA_SRC
 suite unit_bench "$CC_TEST" "$here/unit_bench.c" $UNIT_SRC
 
 if command -v python3 >/dev/null 2>&1; then
+  step tables_lint python3 "$here/tables_lint.py" lib/readline/descriptions.c
   if [ -x "$top/bash" ]; then
     step integration_pty python3 "$here/integration_pty.py" "$top/bash"
   else
@@ -155,9 +156,9 @@ if command -v python3 >/dev/null 2>&1; then
   fi
 else
   echo
-  echo "python3 not found: integration_pty did not run"
-  failed=$((failed + 1))
-  failures="$failures integration_pty"
+  echo "python3 not found: tables_lint and integration_pty did not run"
+  failed=$((failed + 2))
+  failures="$failures tables_lint integration_pty"
 fi
 
 echo

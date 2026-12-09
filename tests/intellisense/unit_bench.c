@@ -546,6 +546,63 @@ test_ranking_bounded (void)
 	 sugg_rank_line_uses ("zzline 19999") == 1);
 }
 
+/* ------------------------ descriptions --------------------------- */
+
+#define DESC_IS(cmd, want) \
+  (sugg_cmd_description (cmd) && strcmp (sugg_cmd_description (cmd), (want)) == 0)
+
+static void
+test_descriptions (void)
+{
+  /* Lookups go through a sorted index now; rows from the start, the
+     middle and the end of the table must still be found. */
+  CHECK ("descriptions: early row", DESC_IS ("awk", "Process text fields"));
+  CHECK ("descriptions: middle row", DESC_IS ("ls", "List files"));
+  CHECK ("descriptions: last row", DESC_IS ("}", "End a command group"));
+  CHECK ("descriptions: unknown command stays blank",
+	 sugg_cmd_description ("qqzz_nope") == 0);
+  CHECK ("descriptions: empty name stays blank",
+	 sugg_cmd_description ("") == 0);
+  CHECK ("descriptions: curated row beats a family prefix",
+	 DESC_IS ("gstack", "Print a stack trace of a running program"));
+
+  /* Family prefixes that used to claim unrelated tools. */
+  CHECK ("descriptions: 'pv' prefix no longer claims other tools",
+	 sugg_cmd_description ("pvzz") == 0);
+  CHECK ("descriptions: 'vg' prefix no longer claims vgdb",
+	 sugg_cmd_description ("vgdb") == 0);
+  CHECK ("descriptions: 'pip' prefix no longer claims other tools",
+	 sugg_cmd_description ("pipzz") == 0);
+  CHECK ("descriptions: 'cd-' prefix no longer claims libcdio tools",
+	 sugg_cmd_description ("cd-paranoia") == 0);
+  CHECK ("descriptions: 'snap' prefix no longer claims snapper",
+	 sugg_cmd_description ("snapper") == 0);
+  CHECK ("descriptions: 'iw' prefix no longer claims other tools",
+	 sugg_cmd_description ("iwatch") == 0);
+  CHECK ("descriptions: 'gst' prefix narrowed to gst-",
+	 sugg_cmd_description ("gstzz") == 0 &&
+	 DESC_IS ("gst-zz", "GStreamer multimedia tool"));
+
+  /* What those families were meant for still resolves. */
+  CHECK ("descriptions: LVM tools keep their family",
+	 DESC_IS ("pvcreate", "LVM storage tool") &&
+	 DESC_IS ("vgsplit", "LVM storage tool"));
+  CHECK ("descriptions: pip keeps its text",
+	 DESC_IS ("pip", "Python package manager") &&
+	 DESC_IS ("pip3.12", "Python package manager"));
+  CHECK ("descriptions: iw keeps its text",
+	 DESC_IS ("iw", "Wireless networking tool") &&
+	 DESC_IS ("iwlist", "Wireless networking tool"));
+  CHECK ("descriptions: suffix families still match",
+	 DESC_IS ("xfsck", "Filesystem check tool"));
+
+  CHECK ("popularity: tier 0", sugg_cmd_popularity ("ls") == 0);
+  CHECK ("popularity: tier 1", sugg_cmd_popularity ("touch") == 1);
+  CHECK ("popularity: tier 2", sugg_cmd_popularity ("jobs") == 2);
+  CHECK ("popularity: unknown sorts after every tier",
+	 sugg_cmd_popularity ("qqzz_nope") > 2);
+}
+
 /* ---------------------- fuzzy distance --------------------------- */
 
 #define FD(a, b) sugg_fuzzy_distance ((a), (int)strlen (a), \
@@ -698,6 +755,40 @@ bench_50k (void)
   }
 }
 
+/* Every candidate in the popup has its description looked up on every
+   keystroke, and the popularity tier is looked up from inside the
+   ranking sort's comparator.  Both used to scan their tables. */
+static void
+bench_descriptions (void)
+{
+  static const char *names[] = {
+    "ls", "grep", "zstdmt", "systemctl", "qqzz_nope", "pvcreate",
+    "git-shell", "awk", "}", "x86_64-linux-gnu-gcc"
+  };
+  double t0, t1, ns;
+  int r, i, hits;
+
+  printf ("\n-- benchmark: description and popularity lookups --\n");
+  hits = 0;
+  t0 = now_ns ();
+  for (r = 0; r < 20000; r++)
+    for (i = 0; i < (int)(sizeof (names) / sizeof (names[0])); i++)
+      hits += sugg_cmd_description (names[i]) != 0;
+  t1 = now_ns ();
+  ns = (t1 - t0) / (20000.0 * (sizeof (names) / sizeof (names[0])));
+  printf ("description lookup: %.0f ns per name (%d found)\n", ns, hits);
+  CHECK ("bench: description lookup under 2 us", ns < 2000.0);
+
+  t0 = now_ns ();
+  for (r = 0; r < 20000; r++)
+    for (i = 0; i < (int)(sizeof (names) / sizeof (names[0])); i++)
+      hits += sugg_cmd_popularity (names[i]);
+  t1 = now_ns ();
+  ns = (t1 - t0) / (20000.0 * (sizeof (names) / sizeof (names[0])));
+  printf ("popularity lookup: %.0f ns per name\n", ns);
+  CHECK ("bench: popularity lookup under 1 us", ns < 1000.0);
+}
+
 int
 main (void)
 {
@@ -715,7 +806,9 @@ main (void)
   test_ranking_bounded ();
   test_fuzzy_distance ();
   test_fuzzy_lookup ();
+  test_descriptions ();
   bench_50k ();
+  bench_descriptions ();
 
   printf ("\n%d passed, %d failed\n", t_pass, t_fail);
   printf ("memory at exit: %.2f MiB live, peak %.2f MiB\n",

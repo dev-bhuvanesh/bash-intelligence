@@ -18,9 +18,9 @@
    You should have received a copy of the GNU General Public License
    along with Readline.  If not, see <http://www.gnu.org/licenses/>.
 
-   See descriptions.h for the design: curated tables first, a cached
-   one-time whatis(1) lookup for anything else, and no placeholder
-   text ever - an item without a real description is not offered. */
+   See descriptions.h for the design: curated tables first, tool-family
+   patterns for anything else, and no placeholder text ever - an item
+   without a real description is not offered. */
 
 #define READLINE_LIBRARY
 
@@ -29,6 +29,12 @@
 #endif
 
 #include <string.h>
+
+#if defined (HAVE_STDLIB_H)
+#  include <stdlib.h>
+#else
+#  include "ansi_stdlib.h"
+#endif
 
 #include "descriptions.h"
 
@@ -45,10 +51,9 @@ typedef struct cmd_desc_ent
 }
 cmd_desc_ent_t;
 
-/* Sorted by command name.  A linear scan over a couple hundred short
-   strings costs far less than the readdir/stat calls already on this
-   path, and runs at most once per keystroke for the commands actually
-   visible in the popup window. */
+/* In no particular order: lookups go through a name-sorted index built
+   on first use (see name_index_build), so rows can be added anywhere.
+   A name listed twice resolves to its first row. */
 static const cmd_desc_ent_t cmd_descs[] =
 {
   { "apt",	"Manage packages (Debian/Ubuntu)" },
@@ -107,6 +112,7 @@ static const cmd_desc_ent_t cmd_descs[] =
   { "ifconfig", "Show network info" },
   { "install",	"Copy with attributes" },
   { "ip",	"Show network info" },
+  { "iw",	"Wireless networking tool" },
   { "jobs",	"List jobs" },
   { "join",	"Join files" },
   { "journalctl", "View system logs" },
@@ -301,6 +307,7 @@ static const cmd_desc_ent_t cmd_descs[] =
   { "perl",	"Run Perl script" },
   { "php",	"Run PHP script" },
   { "pidof",	"Find process ID" },
+  { "pip",	"Python package manager" },
   { "pip3",	"Install Python packages" },
   { "pkgconf",	"Query package config" },
   { "popd",	"Pop directory stack" },
@@ -926,7 +933,7 @@ static const cmd_desc_ent_t cmd_descs[] =
   { "ebtables-translate",	"Translation tool to migrate from ebtables to nftables" },
   { "elif",	"Else-if branch" },
   { "else",	"Alternative branch" },
-  { "enc2xs",	"- Perl Encode Module Generator" },
+  { "enc2xs",	"Perl Encode module generator" },
   { "encguess",	"Guess character encodings of files" },
   { "enchant-2",	"Spellchecker" },
   { "enchant-lsmod-2",	"List provider and dictionary information" },
@@ -1661,7 +1668,7 @@ static const cmd_desc_ent_t cmd_descs[] =
   { "phpstat-bpfcc",	"Activity stats from high-level languages" },
   { "pic",	"Compile pictures for troff or TeX" },
   { "pico",	"Nano's ANOther text editor, inspired by Pico" },
-  { "piconv",	"- iconv(1), reinvented in perl" },
+  { "piconv",	"Perl reimplementation of iconv(1)" },
   { "pidpersec-bpfcc",	"Count new processes (via fork())" },
   { "pidpersec.bt",	"Count new processes (via fork())" },
   { "pidstat",	"Report statistics for Linux tasks" },
@@ -2317,6 +2324,95 @@ static const cmd_desc_ent_t cmd_descs[] =
 };
 
 /* ------------------------------------------------------------------ */
+/*			  Name-sorted indexes			      */
+/* ------------------------------------------------------------------ */
+
+/* A lookup used to scan its table row by row: up to 2,500 string
+   compares for one name.  Every candidate in the popup is looked up on
+   every keystroke, and the popularity tier is looked up from inside the
+   ranking sort's comparator, so those scans dominated the cost of a
+   frame.  Each table gets an index of its rows sorted by name instead,
+   built once on first use, and a lookup is a binary search.
+
+   An index entry is the address of a row's name field, which is the
+   row's first member, so one implementation serves every table and the
+   row itself is recovered with a cast.  Where a name has more than one
+   row, the index keeps the first row - the one the scan found - so no
+   answer changes. */
+typedef const char * const *name_ref_t;
+
+static int
+name_ref_cmp (const void *a, const void *b)
+{
+  name_ref_t x, y;
+  int r;
+
+  x = *(const name_ref_t *)a;
+  y = *(const name_ref_t *)b;
+  r = strcmp (*x, *y);
+  if (r == 0)
+    r = (x < y) ? -1 : (x > y);		/* earlier row first */
+  return r;
+}
+
+/* Sort the N entries of IDX by name and drop every later row of a
+   repeated name.  Returns the number of entries kept. */
+static int
+name_index_build (name_ref_t *idx, int n)
+{
+  int i, k;
+
+  qsort (idx, (size_t)n, sizeof (idx[0]), name_ref_cmp);
+  for (i = k = 0; i < n; i++)
+    if (k == 0 || strcmp (*idx[k - 1], *idx[i]) != 0)
+      idx[k++] = idx[i];
+  return k;
+}
+
+/* The entry of IDX (N entries) for NAME, or NULL. */
+static name_ref_t
+name_index_find (const name_ref_t *idx, int n, const char *name)
+{
+  int lo, hi, mid, r;
+
+  lo = 0;
+  hi = n - 1;
+  while (lo <= hi)
+    {
+      mid = lo + (hi - lo) / 2;
+      r = strcmp (name, *idx[mid]);
+      if (r == 0)
+	return idx[mid];
+      if (r < 0)
+	hi = mid - 1;
+      else
+	lo = mid + 1;
+    }
+  return 0;
+}
+
+#define TABLE_ROWS(t)	((int)(sizeof (t) / sizeof ((t)[0])))
+
+static name_ref_t desc_index[TABLE_ROWS (cmd_descs)];
+static int desc_index_n = -1;
+
+/* The curated row for CMD, or NULL. */
+static const cmd_desc_ent_t *
+find_cmd_desc (const char *cmd)
+{
+  int n;
+
+  if (desc_index_n < 0)
+    {
+      for (n = 0; cmd_descs[n].cmd; n++)
+	desc_index[n] = &cmd_descs[n].cmd;
+      desc_index_n = name_index_build (desc_index, n);
+    }
+  return (const cmd_desc_ent_t *)name_index_find (desc_index, desc_index_n,
+						   cmd);
+}
+
+/* ------------------------------------------------------------------ */
 /*		Global popularity, for ordering the popup	      */
 /* ------------------------------------------------------------------ */
 
@@ -2372,17 +2468,26 @@ static const popularity_ent_t popularity[] =
 
 /* Public: NAME's popularity tier, or SUGG_POPULARITY_UNKNOWN when it
    is not in the table - which sorts after every known command. */
+static name_ref_t pop_index[TABLE_ROWS (popularity)];
+static int pop_index_n = -1;
+
 int
 sugg_cmd_popularity (const char *name)
 {
-  int i;
+  const popularity_ent_t *e;
+  int n;
 
   if (name == 0)
     return SUGG_POPULARITY_UNKNOWN;
-  for (i = 0; popularity[i].cmd; i++)
-    if (strcmp (popularity[i].cmd, name) == 0)
-      return popularity[i].tier;
-  return SUGG_POPULARITY_UNKNOWN;
+  if (pop_index_n < 0)
+    {
+      for (n = 0; popularity[n].cmd; n++)
+	pop_index[n] = &popularity[n].cmd;
+      pop_index_n = name_index_build (pop_index, n);
+    }
+  e = (const popularity_ent_t *)name_index_find (pop_index, pop_index_n,
+						  name);
+  return e ? e->tier : SUGG_POPULARITY_UNKNOWN;
 }
 
 /* ------------------------------------------------------------------ */
@@ -2455,7 +2560,14 @@ sugg_cmd_is_noise (const char *name)
    a typical desktop install mostly means the binary is present but
    its separate documentation package is not.  A generic, honestly
    scoped answer ("ext2/3/4 filesystem tool") beats a blank row for
-   these; it is not invented specifics about what the command does. */
+   these; it is not invented specifics about what the command does.
+
+   A prefix claims every name that starts with it, so each one has to
+   be narrow enough that nothing outside the family shares it.  "pv"
+   labelled the pipe viewer an LVM tool, "vg" did the same to
+   valgrind's vgdb, "pip" took in pipewire, "cd-" took libcdio's
+   cd-paranoia and "snap" took snapper; those are spelled out in full
+   now.  The first matching row wins. */
 typedef struct family_ent
 {
   const char *prefix;		/* 0: match by suffix instead */
@@ -2485,19 +2597,46 @@ static const family_ent_t families[] =
   { "pg_",		0,		"PostgreSQL tool" },
   { "mysql",		0,		"MySQL/MariaDB tool" },
   { "systemd-",		0,		"Systemd component" },
-  { "nft",		0,		"Netfilter firewall tool" },
-  { "iw",		0,		"Wireless networking tool" },
+  { "iwconfig",		0,		"Wireless networking tool" },
+  { "iwevent",		0,		"Wireless networking tool" },
+  { "iwgetid",		0,		"Wireless networking tool" },
+  { "iwlist",		0,		"Wireless networking tool" },
+  { "iwpriv",		0,		"Wireless networking tool" },
+  { "iwspy",		0,		"Wireless networking tool" },
   { "btrfs",		0,		"Btrfs filesystem tool" },
   { "xfs_",		0,		"XFS filesystem tool" },
   { "zfs",		0,		"ZFS filesystem tool" },
   { "lvm",		0,		"LVM storage tool" },
-  { "pv",		0,		"LVM storage tool" },
-  { "vg",		0,		"LVM storage tool" },
+  { "pvchange",		0,		"LVM storage tool" },
+  { "pvck",		0,		"LVM storage tool" },
+  { "pvcreate",		0,		"LVM storage tool" },
+  { "pvdisplay",	0,		"LVM storage tool" },
+  { "pvmove",		0,		"LVM storage tool" },
+  { "pvremove",		0,		"LVM storage tool" },
+  { "pvresize",		0,		"LVM storage tool" },
+  { "pvs",		0,		"LVM storage tool" },
+  { "vgcfg",		0,		"LVM storage tool" },
+  { "vgchange",		0,		"LVM storage tool" },
+  { "vgck",		0,		"LVM storage tool" },
+  { "vgconvert",	0,		"LVM storage tool" },
+  { "vgcreate",		0,		"LVM storage tool" },
+  { "vgdisplay",	0,		"LVM storage tool" },
+  { "vgexport",		0,		"LVM storage tool" },
+  { "vgextend",		0,		"LVM storage tool" },
+  { "vgimport",		0,		"LVM storage tool" },
+  { "vgmerge",		0,		"LVM storage tool" },
+  { "vgmknodes",	0,		"LVM storage tool" },
+  { "vgreduce",		0,		"LVM storage tool" },
+  { "vgremove",		0,		"LVM storage tool" },
+  { "vgrename",		0,		"LVM storage tool" },
+  { "vgs",		0,		"LVM storage tool" },
   { "cryptsetup",	0,		"Disk encryption tool" },
   { "gpg",		0,		"Encryption/signing tool" },
   { "pkcs11",		0,		"PKCS#11 security tool" },
   { "python3-",		0,		"Python packaging tool" },
-  { "pip",		0,		"Python package manager" },
+  { "pip3",		0,		"Python package manager" },
+  { "pipx",		0,		"Python package manager" },
+  { "pipenv",		0,		"Python package manager" },
   { "npm",		0,		"Node.js package manager" },
   { "perl",		0,		"Perl tool" },
   { "ruby",		0,		"Ruby tool" },
@@ -2515,9 +2654,12 @@ static const family_ent_t families[] =
   { "whoopsie",		0,		"Ubuntu error reporting" },
   { "pam_",		0,		"PAM authentication helper" },
   { "prompting-client",	0,		"Snap permission prompting" },
-  { "cd-",		0,		"Color management tool" },
-  { "gst",		0,		"GStreamer multimedia tool" },
-  { "snap",		0,		"Snap package tool" },
+  { "cd-create-profile",	0,		"Color management tool" },
+  { "cd-fix-profile",	0,		"Color management tool" },
+  { "cd-iccdump",	0,		"Color management tool" },
+  { "cd-it8",		0,		"Color management tool" },
+  { "gst-",		0,		"GStreamer multimedia tool" },
+  { "snapctl",		0,		"Snap package tool" },
   { "pybabel",		0,		"Python message catalog tool" },
   { "mesa-",		0,		"Mesa graphics tool" },
   { "sysprof-",		0,		"System profiler tool" },
@@ -2561,14 +2703,14 @@ sugg_family_description (const char *name)
 const char *
 sugg_cmd_description (const char *cmd)
 {
-  int i;
+  const cmd_desc_ent_t *e;
   const char *fam;
 
   if (cmd == 0 || *cmd == '\0')
     return 0;
-  for (i = 0; cmd_descs[i].cmd; i++)
-    if (strcmp (cmd_descs[i].cmd, cmd) == 0)
-      return cmd_descs[i].desc;
+  e = find_cmd_desc (cmd);
+  if (e)
+    return e->desc;
 
   /* No live whatis(1) subprocess is spawned from the popup any more.
      Several rounds of narrower fixes here (output sanitizing, a
@@ -2607,10 +2749,8 @@ typedef struct cmd_flags_ent
 }
 cmd_flags_ent_t;
 
-#define FLAG_TABLE(name, ...) \
-  static const flag_desc_ent_t name[] = { __VA_ARGS__ { 0, 0 } }
-
-FLAG_TABLE (flags_ls,
+static const flag_desc_ent_t flags_ls[] =
+{
   { "-l",	"Long listing format" },
   { "-a",	"Show hidden files" },
   { "-la",	"Long listing, including hidden files" },
@@ -2623,64 +2763,82 @@ FLAG_TABLE (flags_ls,
   { "-i",	"Show inode numbers" },
   { "--all",	"Show hidden files" },
   { "--help",	"Display help information" },
-);
+  { 0, 0 }
+};
 
-FLAG_TABLE (flags_cp,
+static const flag_desc_ent_t flags_cp[] =
+{
   { "-r",	"Copy directories recursively" },
   { "-i",	"Prompt before overwriting" },
   { "-v",	"Show files as they are copied" },
   { "-a",	"Preserve permissions, links and timestamps" },
   { "-u",	"Copy only when the source is newer" },
-);
+  { 0, 0 }
+};
 
-FLAG_TABLE (flags_mv,
+static const flag_desc_ent_t flags_mv[] =
+{
   { "-i",	"Prompt before overwriting" },
   { "-v",	"Show files as they are moved" },
   { "-n",	"Never overwrite an existing file" },
-);
+  { 0, 0 }
+};
 
-FLAG_TABLE (flags_rm,
+static const flag_desc_ent_t flags_rm[] =
+{
   { "-r",	"Remove directories recursively" },
   { "-f",	"Remove without prompting" },
   { "-rf",	"Remove directories recursively, without prompting" },
   { "-i",	"Prompt before every removal" },
   { "-v",	"Show files as they are removed" },
-);
+  { 0, 0 }
+};
 
-FLAG_TABLE (flags_mkdir,
+static const flag_desc_ent_t flags_mkdir[] =
+{
   { "-p",	"Create parent directories as needed" },
   { "-v",	"Show directories as they are created" },
-);
+  { 0, 0 }
+};
 
-FLAG_TABLE (flags_cat,
+static const flag_desc_ent_t flags_cat[] =
+{
   { "-n",	"Number all output lines" },
   { "-b",	"Number non-blank output lines" },
   { "-A",	"Show all non-printing characters" },
-);
+  { 0, 0 }
+};
 
-FLAG_TABLE (flags_chmod,
+static const flag_desc_ent_t flags_chmod[] =
+{
   { "+x",	"Make the file executable" },
   { "755",	"rwx for owner, rx for group and others" },
   { "644",	"rw for owner, r for group and others" },
   { "-R",	"Change permissions recursively" },
   { "u+x",	"Add execute permission for the owner" },
   { "a+r",	"Add read permission for everyone" },
-);
+  { 0, 0 }
+};
 
-FLAG_TABLE (flags_chown,
+static const flag_desc_ent_t flags_chown[] =
+{
   { "-R",	"Change ownership recursively" },
-);
+  { 0, 0 }
+};
 
-FLAG_TABLE (flags_find,
+static const flag_desc_ent_t flags_find[] =
+{
   { ".",		"Search starting in the current directory" },
   { "-name",		"Match files by name" },
   { "-type f",		"Match regular files only" },
   { "-type d",		"Match directories only" },
   { "-size",		"Match files by size" },
   { "-mtime",		"Match files by modification time" },
-);
+  { 0, 0 }
+};
 
-FLAG_TABLE (flags_grep,
+static const flag_desc_ent_t flags_grep[] =
+{
   { "-i",	"Ignore case" },
   { "-r",	"Search directories recursively" },
   { "-n",	"Show line numbers" },
@@ -2689,63 +2847,83 @@ FLAG_TABLE (flags_grep,
   { "-c",	"Count matching lines" },
   { "-E",	"Use extended regular expressions" },
   { "-w",	"Match whole words only" },
-);
+  { 0, 0 }
+};
 
-FLAG_TABLE (flags_ps,
+static const flag_desc_ent_t flags_ps[] =
+{
   { "aux",	"Show all processes for all users" },
   { "-e",	"Show every process" },
   { "-ef",	"Show every process, full format" },
-);
+  { 0, 0 }
+};
 
-FLAG_TABLE (flags_kill,
+static const flag_desc_ent_t flags_kill[] =
+{
   { "-9",	"Force-kill a process" },
   { "-15",	"Terminate a process gracefully" },
   { "-l",	"List signal names" },
-);
+  { 0, 0 }
+};
 
-FLAG_TABLE (flags_df,
+static const flag_desc_ent_t flags_df[] =
+{
   { "-h",	"Show sizes in human-readable form" },
   { "-T",	"Show the filesystem type" },
-);
+  { 0, 0 }
+};
 
-FLAG_TABLE (flags_du,
+static const flag_desc_ent_t flags_du[] =
+{
   { "-h",	"Show sizes in human-readable form" },
   { "-sh",	"Show a human-readable total for a directory" },
   { "-s",	"Show only a total, not per file" },
-);
+  { 0, 0 }
+};
 
-FLAG_TABLE (flags_tar,
+static const flag_desc_ent_t flags_tar[] =
+{
   { "-cvf",	"Create an archive, listing files, to FILE" },
   { "-xvf",	"Extract an archive, listing files, from FILE" },
   { "-czvf",	"Create a gzip-compressed archive, listing files" },
   { "-xzvf",	"Extract a gzip-compressed archive, listing files" },
   { "-tvf",	"List an archive's contents" },
-);
+  { 0, 0 }
+};
 
-FLAG_TABLE (flags_zip,
+static const flag_desc_ent_t flags_zip[] =
+{
   { "-r",	"Add a directory recursively" },
-);
+  { 0, 0 }
+};
 
-FLAG_TABLE (flags_unzip,
+static const flag_desc_ent_t flags_unzip[] =
+{
   { "-l",	"List an archive's contents" },
   { "-d",	"Extract to a given directory" },
-);
+  { 0, 0 }
+};
 
-FLAG_TABLE (flags_wget,
+static const flag_desc_ent_t flags_wget[] =
+{
   { "-c",	"Resume a partial download" },
   { "-O",	"Write output to a given file" },
   { "-q",	"Suppress progress output" },
-);
+  { 0, 0 }
+};
 
-FLAG_TABLE (flags_curl,
+static const flag_desc_ent_t flags_curl[] =
+{
   { "-O",	"Save output to a file named like the URL" },
   { "-I",	"Fetch headers only" },
   { "-L",	"Follow redirects" },
   { "-s",	"Silent mode" },
   { "-o",	"Write output to a given file" },
-);
+  { 0, 0 }
+};
 
-FLAG_TABLE (flags_git,
+static const flag_desc_ent_t flags_git[] =
+{
   { "status",		"Show the working tree status" },
   { "add .",		"Stage all changes" },
   { "commit -m",	"Record changes with a message" },
@@ -2758,58 +2936,74 @@ FLAG_TABLE (flags_git,
   { "clone",		"Clone a repository" },
   { "diff",		"Show changes between commits" },
   { "stash",		"Shelve changes temporarily" },
-);
+  { 0, 0 }
+};
 
-FLAG_TABLE (flags_head,
+static const flag_desc_ent_t flags_head[] =
+{
   { "-n",	"Show the first N lines" },
   { "-c",	"Show the first N bytes" },
-);
+  { 0, 0 }
+};
 
-FLAG_TABLE (flags_tail,
+static const flag_desc_ent_t flags_tail[] =
+{
   { "-n",	"Show the last N lines" },
   { "-f",	"Follow the file as it grows" },
   { "-c",	"Show the last N bytes" },
-);
+  { 0, 0 }
+};
 
-FLAG_TABLE (flags_sort,
+static const flag_desc_ent_t flags_sort[] =
+{
   { "-n",	"Sort numerically" },
   { "-r",	"Sort in reverse order" },
   { "-u",	"Sort and remove duplicates" },
   { "-k",	"Sort by a specific field" },
-);
+  { 0, 0 }
+};
 
-FLAG_TABLE (flags_ln,
+static const flag_desc_ent_t flags_ln[] =
+{
   { "-s",	"Create a symbolic link" },
   { "-sf",	"Create a symbolic link, replacing an existing one" },
-);
+  { 0, 0 }
+};
 
-FLAG_TABLE (flags_ip,
+static const flag_desc_ent_t flags_ip[] =
+{
   { "a",	"Show IP addresses" },
   { "addr",	"Show IP addresses" },
   { "link",	"Show network interfaces" },
   { "route",	"Show the routing table" },
-);
+  { 0, 0 }
+};
 
-FLAG_TABLE (flags_systemctl,
+static const flag_desc_ent_t flags_systemctl[] =
+{
   { "status",	"Show a service's current status" },
   { "start",	"Start a service" },
   { "stop",	"Stop a service" },
   { "restart",	"Restart a service" },
   { "enable",	"Start a service at boot" },
   { "disable",	"Stop a service starting at boot" },
-);
+  { 0, 0 }
+};
 
-FLAG_TABLE (flags_apt,
+static const flag_desc_ent_t flags_apt[] =
+{
   { "update",	"Refresh the package list" },
   { "upgrade",	"Upgrade installed packages" },
   { "install",	"Install a package" },
   { "remove",	"Remove a package" },
   { "search",	"Search for a package" },
   { "list",	"List packages" },
-);
+  { 0, 0 }
+};
 
 /* Exact wording requested for man's most-used options. */
-FLAG_TABLE (flags_man,
+static const flag_desc_ent_t flags_man[] =
+{
   { "-h",	"Display help information" },
   { "--help",	"Display help information" },
   { "-k",	"Search manual page names and descriptions" },
@@ -2821,7 +3015,8 @@ FLAG_TABLE (flags_man,
   { "-w",	"Display the location of manual page files" },
   { "--path",	"Display the location of manual page files" },
   { "-C",	"Use this user configuration file" },
-);
+  { 0, 0 }
+};
 
 static const cmd_flags_ent_t cmd_flags[] =
 {
