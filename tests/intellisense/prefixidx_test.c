@@ -661,19 +661,34 @@ bench (void)
      matching thousands of entries costs the same as one matching a
      handful, because nothing is materialized either way. */
   {
-    double wide, narrow;
+    double wide, narrow, t;
+    int batch;
 
-    t0 = now_ns ();
-    for (i = 0; i < reps; i++)
-      sugg_cmdindex_lookup ("cmd0", &r);
-    wide = (now_ns () - t0) / reps;
+    /* Best of five batches each: a single sample compares two timings
+       of a few dozen nanoseconds, and anything else running on the
+       machine during one of them was enough to fail the ratio. */
+    wide = narrow = 0;
+    for (batch = 0; batch < 5; batch++)
+      {
+	t0 = now_ns ();
+	for (i = 0; i < reps; i++)
+	  sugg_cmdindex_lookup ("cmd0", &r);
+	t = (now_ns () - t0) / reps;
+	if (batch == 0 || t < wide)
+	  wide = t;
+      }
     printf ("      wide prefix  'cmd0'  -> %d candidates in %.0f ns\n",
 	    r.count, wide);
 
-    t0 = now_ns ();
-    for (i = 0; i < reps; i++)
-      sugg_cmdindex_lookup ("cmd01234", &r);
-    narrow = (now_ns () - t0) / reps;
+    for (batch = 0; batch < 5; batch++)
+      {
+	t0 = now_ns ();
+	for (i = 0; i < reps; i++)
+	  sugg_cmdindex_lookup ("cmd01234", &r);
+	t = (now_ns () - t0) / reps;
+	if (batch == 0 || t < narrow)
+	  narrow = t;
+      }
     printf ("      narrow prefix'cmd01234'-> %d candidates in %.0f ns\n",
 	    r.count, narrow);
 

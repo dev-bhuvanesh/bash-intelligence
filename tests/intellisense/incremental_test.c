@@ -87,6 +87,40 @@ static int t_pass = 0, t_fail = 0;
 
 static char scratch[128];
 
+/* The scratch directory goes under $INTELLISENSE_TEST_TMP when run.sh
+   provides one (a fresh private directory), and otherwise under a
+   private directory made here.  A fixed name under /tmp could be planted
+   by another user, as a symlink, before the suite runs rm -rf on it. */
+static char scratch_base[112];
+static int own_scratch_base = 0;
+
+static void
+setup_scratch (const char *name)
+{
+  const char *b = getenv ("INTELLISENSE_TEST_TMP");
+
+  if (b && *b && strlen (b) < 100)	/* the path buffers below are sized for this */
+    strcpy (scratch_base, b);
+  else
+    {
+      strcpy (scratch_base, "/tmp/is_test.XXXXXX");
+      if (mkdtemp (scratch_base) == 0)
+	{
+	  perror ("mkdtemp");
+	  exit (2);
+	}
+      own_scratch_base = 1;
+    }
+  sprintf (scratch, "%s/%s", scratch_base, name);
+}
+
+static void
+cleanup_scratch_base (void)
+{
+  if (own_scratch_base)
+    rmdir (scratch_base);
+}
+
 /* Cache a result under a command prefix, so we can watch whether an
    unrelated change disturbs it. */
 static void
@@ -1128,7 +1162,7 @@ test_heavy_stress (void)
 int
 main (void)
 {
-  sprintf (scratch, "/tmp/is_incr_%ld", (long) getpid ());
+  setup_scratch ("is_incr");
   printf ("Bash IntelliSense incremental update tests\n");
 
   test_detection ();
@@ -1145,6 +1179,7 @@ main (void)
   test_heavy_stress ();
 
   rmdir (scratch);
+  cleanup_scratch_base ();
 
   printf ("\n%d passed, %d failed\n", t_pass, t_fail);
   if (mem_live != 0)

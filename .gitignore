@@ -51,3 +51,6 @@ Makefile
 /zecho
 /printenv
 /xcase
+
+# Python bytecode from the test harness
+__pycache__/

@@ -3,17 +3,33 @@
 #
 # Usage: sh tests/intellisense/run.sh [build-dir]
 # Run from the top of a configured bash build tree.
+#
+# Every suite runs even when an earlier one fails; the summary at the end
+# names each failure and the exit status is non-zero if there was one.
+# (This script used to run under set -e, so the first failing suite
+# stopped the run and hid the state of every suite after it.)
 
-set -e
-top=$(cd "${1:-.}" && pwd)
-here=$(cd "$(dirname "$0")" && pwd)
+top=$(cd "${1:-.}" && pwd) || exit 2
+here=$(cd "$(dirname "$0")" && pwd) || exit 2
 
 # The source lists below are expanded unquoted so that they split into
 # separate files, which also splits an absolute path containing a space
 # ("bash-5.3 v2/...") into nonexistent files.  Working from the top of
 # the tree keeps those lists relative and therefore free of spaces; every
 # remaining absolute path is quoted.
-cd "$top"
+cd "$top" || exit 2
+
+# Test binaries and fixtures live in one private directory, removed on
+# exit.  The suites used fixed names under /tmp, which let two runs
+# trample each other and let another user plant a symlink where a suite
+# later ran rm -rf.  The suites read the location from the environment.
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/intellisense.XXXXXX") || exit 2
+trap 'chmod -R u+rwx "$tmp" 2>/dev/null; rm -rf "$tmp"' 0
+trap 'exit 130' 1 2 15
+INTELLISENSE_TEST_TMP=$tmp
+export INTELLISENSE_TEST_TMP
+PYTHONDONTWRITEBYTECODE=1	# no __pycache__ in the source tree
+export PYTHONDONTWRITEBYTECODE
 
 # One definition of the data layer, used by every suite below.
 #
@@ -39,81 +55,116 @@ PCACHE_SRC="lib/readline/pcache.c"
 EFFIC_SRC="lib/readline/lazydesc.c lib/readline/resultwin.c"
 INCR_SRC="lib/readline/incremental.c lib/readline/dirstamp.c"
 
-CC_TEST="cc -O2 -DHAVE_CONFIG_H -I. -Ilib/readline"
+# The modules on the keystroke path that build without readline.
+UNIT_SRC="\
+lib/readline/matcher.c \
+lib/readline/cache.c \
+lib/readline/ranking.c \
+lib/readline/fileicons.c \
+lib/readline/descriptions.c \
+lib/readline/fuzzy.c \
+lib/readline/dirstamp.c"
 
-echo "== data layer tests (model/store/databases/versioning) =="
-$CC_TEST -o /tmp/is_datalayer "$here/datalayer_test.c" $DATA_SRC
-/tmp/is_datalayer
+CC=${CC:-cc}
+CC_TEST="$CC -O2 -DHAVE_CONFIG_H -I. -Ilib/readline"
+CC_ASAN="$CC -O1 -g -fsanitize=address,undefined -DHAVE_CONFIG_H -I. -Ilib/readline"
 
-echo
-echo "== efficiency tests + benchmarks (dedup/lazy/bounded) =="
-$CC_TEST -o /tmp/is_efficiency "$here/efficiency_test.c" \
-	 $EFFIC_SRC $INDEX_SRC $DATA_SRC
-/tmp/is_efficiency
+passed=0
+failed=0
+failures=
+asserts=0
 
-echo
-echo "== incremental update tests (detection/targeting/consistency) =="
-$CC_TEST -o /tmp/is_incremental "$here/incremental_test.c" \
-	 $INCR_SRC $PCACHE_SRC $INDEX_SRC $DATA_SRC
-/tmp/is_incremental
+# step NAME COMMAND...: run one suite, show its output and record the
+# outcome.  The exit status travels through a file because a pipeline's
+# status is its last command's, here tee's.
+step ()
+{
+  name=$1
+  shift
+  echo
+  echo "== $name =="
+  { "$@"; echo $? > "$tmp/$name.rc"; } 2>&1 | tee "$tmp/$name.log"
+  rc=$(cat "$tmp/$name.rc" 2>/dev/null)
+  n=$(sed -n 's/^\([0-9][0-9]*\) passed, [0-9][0-9]* failed.*/\1/p' \
+	"$tmp/$name.log" | tail -n 1)
+  asserts=$((asserts + ${n:-0}))
+  if [ "${rc:-1}" -eq 0 ]; then
+    passed=$((passed + 1))
+  else
+    failed=$((failed + 1))
+    failures="$failures $name"
+  fi
+}
 
-echo
-echo "== lifetime and ownership tests =="
-$CC_TEST -o /tmp/is_lifetime "$here/lifetime_test.c" $INDEX_SRC $DATA_SRC
-/tmp/is_lifetime
+# suite NAME COMPILER SOURCE...: compile a C suite, then run it.
+suite ()
+{
+  name=$1
+  cc_line=$2
+  shift 2
+  step "$name" build_and_run "$name" "$cc_line" "$@"
+}
 
-# These tests exist to catch use-after-free, so they are also run under
-# AddressSanitizer where it is available: without it, reading a freed
-# entry usually still returns plausible bytes and the suite passes while
-# the defect is present.
+build_and_run ()
+{
+  name=$1
+  cc_line=$2
+  shift 2
+  $cc_line -o "$tmp/$name" "$@" || { echo "build failed"; return 1; }
+  "$tmp/$name"
+}
+
+suite datalayer  "$CC_TEST" "$here/datalayer_test.c" $DATA_SRC
+suite efficiency "$CC_TEST" "$here/efficiency_test.c" \
+	$EFFIC_SRC $INDEX_SRC $DATA_SRC
+suite incremental "$CC_TEST" "$here/incremental_test.c" \
+	$INCR_SRC $PCACHE_SRC $INDEX_SRC $DATA_SRC
+suite lifetime   "$CC_TEST" "$here/lifetime_test.c" $INDEX_SRC $DATA_SRC
+
+# The lifetime suite exists to catch use-after-free, so it also runs
+# under AddressSanitizer where that is available: without it, reading a
+# freed entry usually still returns plausible bytes and the suite passes
+# while the defect is present.  The efficiency suite owns the shared
+# string pool, so it gets the same treatment.
 if echo 'int main(void){return 0;}' \
-     | cc -fsanitize=address,undefined -x c - -o /tmp/is_asan_probe \
+     | $CC -fsanitize=address,undefined -x c - -o "$tmp/asan_probe" \
        2>/dev/null; then
-  rm -f /tmp/is_asan_probe
-  echo "-- rerunning under AddressSanitizer + UndefinedBehaviorSanitizer --"
-  cc -O1 -g -fsanitize=address,undefined -DHAVE_CONFIG_H \
-     -I"$top" -I"$top/lib/readline" \
-     -o /tmp/is_lifetime_asan "$here/lifetime_test.c" $INDEX_SRC $DATA_SRC
-  /tmp/is_lifetime_asan
-  echo "-- and the efficiency suite, which owns the shared string pool --"
-  cc -O1 -g -fsanitize=address,undefined -DHAVE_CONFIG_H \
-     -I"$top" -I"$top/lib/readline" \
-     -o /tmp/is_efficiency_asan "$here/efficiency_test.c" \
-     $EFFIC_SRC $INDEX_SRC $DATA_SRC
-  /tmp/is_efficiency_asan
+  suite lifetime-asan   "$CC_ASAN" "$here/lifetime_test.c" \
+	$INDEX_SRC $DATA_SRC
+  suite efficiency-asan "$CC_ASAN" "$here/efficiency_test.c" \
+	$EFFIC_SRC $INDEX_SRC $DATA_SRC
 else
-  echo "-- sanitizers unavailable; skipped the instrumented run --"
+  echo
+  echo "-- sanitizers unavailable; skipped the instrumented runs --"
+fi
+
+suite prefixidx  "$CC_TEST" "$here/prefixidx_test.c" $INDEX_SRC $DATA_SRC
+suite pcache     "$CC_TEST" "$here/pcache_test.c" $PCACHE_SRC $DATA_SRC
+suite cache      "$CC_TEST" "$here/cache_test.c" $CACHE_SRC $DATA_SRC
+suite unit_bench "$CC_TEST" "$here/unit_bench.c" $UNIT_SRC
+
+if command -v python3 >/dev/null 2>&1; then
+  if [ -x "$top/bash" ]; then
+    step integration_pty python3 "$here/integration_pty.py" "$top/bash"
+  else
+    echo
+    echo "== integration_pty =="
+    echo "no ./bash: build the shell first"
+    failed=$((failed + 1))
+    failures="$failures integration_pty"
+  fi
+else
+  echo
+  echo "python3 not found: integration_pty did not run"
+  failed=$((failed + 1))
+  failures="$failures integration_pty"
 fi
 
 echo
-echo "== prefix index tests + benchmarks (command/option/directory) =="
-$CC_TEST -o /tmp/is_prefixidx "$here/prefixidx_test.c" $INDEX_SRC $DATA_SRC
-/tmp/is_prefixidx
-
-echo
-echo "== persistent cache tests (storage/validation/lazy load/atomicity) =="
-$CC_TEST -o /tmp/is_pcache "$here/pcache_test.c" $PCACHE_SRC $DATA_SRC
-/tmp/is_pcache
-
-echo
-echo "== in-memory cache tests (lookup/metadata/size/eviction) =="
-$CC_TEST -o /tmp/is_cache "$here/cache_test.c" $CACHE_SRC $DATA_SRC
-/tmp/is_cache
-
-echo
-echo "== unit tests + benchmarks (matcher/cache/ranking) =="
-cc -O2 -DHAVE_CONFIG_H -I"$top" -I"$top/lib/readline" \
-   -o /tmp/is_unit_bench \
-   "$here/unit_bench.c" \
-   "$top/lib/readline/matcher.c" \
-   "$top/lib/readline/cache.c" \
-   "$top/lib/readline/ranking.c" \
-   "$top/lib/readline/fileicons.c" \
-   "$top/lib/readline/descriptions.c" \
-   "$top/lib/readline/fuzzy.c" \
-   "$top/lib/readline/dirstamp.c"
-/tmp/is_unit_bench
-
-echo
-echo "== interactive integration tests (pty) =="
-python3 "$here/integration_pty.py" "$top/bash"
+echo "== summary =="
+echo "$passed suites passed, $failed failed; $asserts assertions passed"
+if [ "$failed" -ne 0 ]; then
+  echo "failed:$failures"
+  exit 1
+fi
+exit 0

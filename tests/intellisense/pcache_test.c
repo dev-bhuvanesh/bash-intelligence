@@ -6,9 +6,9 @@
    databases, versioning) standalone, providing the xmalloc family.  The
    stubs keep byte counters so the suite also proves nothing is leaked.
 
-   Every test runs against a scratch directory under /tmp, created and
-   removed by the harness; nothing here touches the real cache location
-   or the user's home.
+   Every test runs against a scratch directory, created and removed by
+   the harness (see setup_scratch); nothing here touches the real cache
+   location or the user's home.
 
    Build and run:  see tests/intellisense/run.sh                       */
 
@@ -83,6 +83,40 @@ static int t_pass = 0, t_fail = 0;
   } while (0)
 
 static char scratch[256];
+
+/* The scratch directory goes under $INTELLISENSE_TEST_TMP when run.sh
+   provides one (a fresh private directory), and otherwise under a
+   private directory made here.  A fixed name under /tmp could be planted
+   by another user, as a symlink, before the suite runs rm -rf on it. */
+static char scratch_base[112];
+static int own_scratch_base = 0;
+
+static void
+setup_scratch (const char *name)
+{
+  const char *b = getenv ("INTELLISENSE_TEST_TMP");
+
+  if (b && *b && strlen (b) < 100)	/* the path buffers below are sized for this */
+    strcpy (scratch_base, b);
+  else
+    {
+      strcpy (scratch_base, "/tmp/is_test.XXXXXX");
+      if (mkdtemp (scratch_base) == 0)
+	{
+	  perror ("mkdtemp");
+	  exit (2);
+	}
+      own_scratch_base = 1;
+    }
+  sprintf (scratch, "%s/%s", scratch_base, name);
+}
+
+static void
+cleanup_scratch_base (void)
+{
+  if (own_scratch_base)
+    rmdir (scratch_base);
+}
 
 static void
 rm_rf (const char *dir)
@@ -327,9 +361,14 @@ test_path_safety (void)
 	 sugg_pcache_write (SUGG_KIND_OPTION, "../escaped", v, 1, 0, 0)
 	 == SUGG_PCACHE_ERR);
   drop_items (v, 1);
-  CHECK ("path: nothing was created outside the cache directory",
-	 stat ("/tmp/escaped", &st) != 0
-	 && stat ("/tmp/2-../escaped", &st) != 0);
+  {
+    char esc1[160], esc2[160];
+
+    sprintf (esc1, "%s/escaped", scratch_base);
+    sprintf (esc2, "%s/2-../escaped", scratch_base);
+    CHECK ("path: nothing was created outside the cache directory",
+	   stat (esc1, &st) != 0 && stat (esc2, &st) != 0);
+  }
 
   sugg_pcache_shutdown ();
   CHECK ("path: no memory leaked", mem_live == 0);
@@ -772,16 +811,34 @@ test_failure_isolation (void)
 	 == SUGG_PCACHE_MISSING);
   drop_items (v, 3);
 
-  /* A read-only directory. */
+  /* A read-only directory.  Permission bits do not bind a privileged
+     user, so first probe whether this one actually is unwritable. */
   sugg_pcache_shutdown ();
   rm_rf (scratch);
   mkdir (scratch, 0500);
-  sugg_pcache_init (scratch);
-  v = make_items (SUGG_KIND_COMMAND, 0, 3);
-  CHECK ("isolate: an unwritable directory fails quietly",
-	 sugg_pcache_write (SUGG_KIND_COMMAND, 0, v, 3, 0, 0)
-	 != SUGG_PCACHE_OK);
-  drop_items (v, 3);
+  {
+    char probe[300];
+    int fd;
+
+    sprintf (probe, "%s/probe", scratch);
+    fd = open (probe, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    if (fd >= 0)
+      {
+	close (fd);
+	unlink (probe);
+	t_pass++;
+	printf ("PASS  isolate: (read-only probe skipped - running as root)\n");
+      }
+    else
+      {
+	sugg_pcache_init (scratch);
+	v = make_items (SUGG_KIND_COMMAND, 0, 3);
+	CHECK ("isolate: an unwritable directory fails quietly",
+	       sugg_pcache_write (SUGG_KIND_COMMAND, 0, v, 3, 0, 0)
+	       != SUGG_PCACHE_OK);
+	drop_items (v, 3);
+      }
+  }
   chmod (scratch, 0700);
   rm_rf (scratch);
 
@@ -822,7 +879,7 @@ main (int argc, char **argv)
   (void) argc;
   (void) argv;
 
-  sprintf (scratch, "/tmp/is_pcache_%ld", (long) getpid ());
+  setup_scratch ("is_pcache");
   printf ("Bash IntelliSense persistent cache tests\n");
   printf ("scratch directory: %s\n", scratch);
 
@@ -836,6 +893,7 @@ main (int argc, char **argv)
   test_failure_isolation ();
 
   rm_rf (scratch);
+  cleanup_scratch_base ();
 
   printf ("\n%d passed, %d failed\n", t_pass, t_fail);
   if (mem_live != 0)
