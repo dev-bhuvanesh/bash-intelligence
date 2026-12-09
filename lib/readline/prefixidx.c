@@ -495,26 +495,29 @@ on_cache_evict (int kind, const char *scope, const char *query,
   sugg_index_drop (SUGG_KIND_DIRECTORY, scope);
 }
 
-/* Saved so shutdown restores whatever was installed before, rather than
-   assuming the slots were free. */
-static sugg_db_event_fn prev_db_hook = 0;
-static sugg_cache_evict_fn prev_cache_hook = 0;
-
 int
 sugg_index_registry_init (void)
 {
   if (reg_up)
     return 0;
+
+  /* Listen for as long as the registry is up.  The ordering guarantee
+     the index depends on is enforced from inside the owners, so it holds
+     no matter which order a caller uses.  The registry used to claim the
+     owners' single hook slots, and anyone installing a hook after it
+     silently detached it; the observer lists cannot be taken over. */
+  if (sugg_db_add_observer (on_db_event) != 0)
+    return -1;
+  if (sugg_cache_add_evict_observer (on_cache_evict) != 0)
+    {
+      sugg_db_remove_observer (on_db_event);
+      return -1;
+    }
+
   reg_n = 0;
   memset (reg, 0, sizeof (reg));
   memset (&stats, 0, sizeof (stats));
   reg_up = 1;
-
-  /* Claim the observer slots for as long as the registry is up.  The
-     ordering guarantee the index depends on is enforced from inside the
-     owners, so it holds no matter which order a caller uses. */
-  prev_db_hook = sugg_db_set_event_hook (on_db_event);
-  prev_cache_hook = sugg_cache_set_evict_hook (on_cache_evict);
   return 0;
 }
 
@@ -528,10 +531,8 @@ sugg_index_registry_shutdown (void)
 
   /* Stop listening before tearing down, so nothing announces into a
      registry that is halfway gone. */
-  sugg_db_set_event_hook (prev_db_hook);
-  sugg_cache_set_evict_hook (prev_cache_hook);
-  prev_db_hook = 0;
-  prev_cache_hook = 0;
+  sugg_db_remove_observer (on_db_event);
+  sugg_cache_remove_evict_observer (on_cache_evict);
 
   for (i = 0; i < reg_n; i++)
     sugg_index_destroy (reg[i]);

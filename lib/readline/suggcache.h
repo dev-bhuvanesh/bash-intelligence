@@ -146,9 +146,19 @@ typedef void (*sugg_cache_evict_fn) (int kind, const char *scope,
 				     const char *query,
 				     const sugg_entry_t *items, int count);
 
-/* Install the observer, or NULL to remove it.  One slot; returns the
-   previous handler. */
+/* Install the observer in the single slot, or NULL to empty it.
+   Returns the previous handler. */
 extern sugg_cache_evict_fn sugg_cache_set_evict_hook (sugg_cache_evict_fn fn);
+
+/* Observers that nothing else can displace; each hears every eviction,
+   in the order added, before the slot does.  The prefix index registers
+   here for the listings it borrows.  Returns 0, or -1 when FN is NULL,
+   already added, or the list is full. */
+#define SUGG_CACHE_MAX_OBSERVERS	8
+extern int sugg_cache_add_evict_observer (sugg_cache_evict_fn fn);
+
+/* Returns 0, or -1 when FN was not added. */
+extern int sugg_cache_remove_evict_observer (sugg_cache_evict_fn fn);
 
 /* Start the cache.  CFG may be NULL for the defaults, and a zero field
    selects that field's default.  Calling this on a running cache

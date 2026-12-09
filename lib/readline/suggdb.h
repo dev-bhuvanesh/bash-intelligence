@@ -78,10 +78,21 @@
 typedef void (*sugg_db_event_fn) (int event, int kind, const char *scope,
 				  const char *name, const sugg_entry_t *e);
 
-/* Install the observer, or NULL to remove it.  One slot: the prefix
-   index registry claims it while it is up.  Returns the previous
-   handler so a caller can chain or restore it. */
+/* Install the observer in the single slot, or NULL to empty it.
+   Returns the previous handler so a caller can chain or restore it. */
 extern sugg_db_event_fn sugg_db_set_event_hook (sugg_db_event_fn fn);
+
+/* Observers that nothing else can displace.  Each one hears every
+   announcement, in the order added, before the slot above does.  The
+   prefix index registers here while its registry is up: when it used
+   the slot, the next handler installed there silently detached it.
+   Returns 0, or -1 when FN is NULL, already added, or the list of
+   SUGG_DB_MAX_OBSERVERS is full. */
+#define SUGG_DB_MAX_OBSERVERS	8
+extern int sugg_db_add_observer (sugg_db_event_fn fn);
+
+/* Returns 0, or -1 when FN was not added. */
+extern int sugg_db_remove_observer (sugg_db_event_fn fn);
 
 /* ---- command database --------------------------------------------- */
 

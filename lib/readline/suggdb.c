@@ -47,11 +47,20 @@
 static sugg_store_t *cmd_store = 0;
 static sugg_store_t *opt_store = 0;
 
-/* The lifetime observer.  See the contract in suggdb.h: this is how a
+/* The lifetime observers.  See the contract in suggdb.h: this is how a
    borrowed reference learns that what it points at is about to stop
    existing, and it is why callers no longer have an order to get
-   wrong. */
+   wrong.
+
+   There is the one slot sugg_db_set_event_hook has always offered, and
+   a short list beside it.  The slot alone was not enough: the prefix
+   index lived in it, so the next caller to install a handler replaced
+   the index's without a word, the index stopped hearing about
+   removals, and its next lookup read freed memory.  The index now
+   registers in the list, where nothing else can displace it. */
 static sugg_db_event_fn db_event = 0;
+static sugg_db_event_fn observers[SUGG_DB_MAX_OBSERVERS];
+static int nobservers = 0;
 
 sugg_db_event_fn
 sugg_db_set_event_hook (sugg_db_event_fn fn)
@@ -62,27 +71,81 @@ sugg_db_set_event_hook (sugg_db_event_fn fn)
   return prev;
 }
 
+int
+sugg_db_add_observer (sugg_db_event_fn fn)
+{
+  int i;
+
+  if (fn == 0 || nobservers >= SUGG_DB_MAX_OBSERVERS)
+    return -1;
+  for (i = 0; i < nobservers; i++)
+    if (observers[i] == fn)
+      return -1;
+  observers[nobservers++] = fn;
+  return 0;
+}
+
+int
+sugg_db_remove_observer (sugg_db_event_fn fn)
+{
+  int i;
+
+  for (i = 0; i < nobservers; i++)
+    if (observers[i] == fn)
+      {
+	for (; i + 1 < nobservers; i++)
+	  observers[i] = observers[i + 1];
+	observers[--nobservers] = 0;
+	return 0;
+      }
+  return -1;
+}
+
+static int
+anyone_listening (void)
+{
+  return nobservers > 0 || db_event != 0;
+}
+
+/* Tell every observer, the list in the order added and then the slot.
+   From a copy, so an observer that adds or removes one changes the next
+   announcement and not this one. */
+static void
+notify (int event, int kind, const char *scope, const char *name,
+	const sugg_entry_t *e)
+{
+  sugg_db_event_fn to_call[SUGG_DB_MAX_OBSERVERS + 1];
+  int i, n;
+
+  for (n = 0; n < nobservers; n++)
+    to_call[n] = observers[n];
+  if (db_event)
+    to_call[n++] = db_event;
+  for (i = 0; i < n; i++)
+    (*to_call[i]) (event, kind, scope, name, e);
+}
+
 /* Announce that KIND/SCOPE/NAME is about to be freed.  Looks the entry
-   up so the observer receives it while it is still alive. */
+   up so the observers receive it while it is still alive. */
 static void
 announce_removing (sugg_store_t *st, int kind, const char *scope,
 		   const char *name)
 {
   const sugg_entry_t *e;
 
-  if (db_event == 0 || st == 0)
+  if (anyone_listening () == 0 || st == 0)
     return;
   e = sugg_store_lookup (st, kind, scope, name);
   if (e)
-    db_event (SUGG_DB_REMOVING, kind, scope, name, e);
+    notify (SUGG_DB_REMOVING, kind, scope, name, e);
 }
 
 static void
 announce_clearing (int kind, const char *scope)
 {
-  if (db_event)
-    db_event (SUGG_DB_CLEARING, kind, scope, (const char *) 0,
-	      (const sugg_entry_t *) 0);
+  if (anyone_listening ())
+    notify (SUGG_DB_CLEARING, kind, scope, (const char *) 0,
+	    (const sugg_entry_t *) 0);
 }
 
 static void
@@ -91,11 +154,11 @@ announce_added (sugg_store_t *st, int kind, const char *scope,
 {
   const sugg_entry_t *e;
 
-  if (db_event == 0 || st == 0)
+  if (anyone_listening () == 0 || st == 0)
     return;
   e = sugg_store_lookup (st, kind, scope, name);
   if (e)
-    db_event (SUGG_DB_ADDED, kind, scope, name, e);
+    notify (SUGG_DB_ADDED, kind, scope, name, e);
 }
 
 /* Open a store at the current schema and settle its version before any

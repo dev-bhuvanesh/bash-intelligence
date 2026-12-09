@@ -172,6 +172,10 @@ extern int sugg_index_lookup_stamped (sugg_index_t *ix, const char *prefix,
    data layer uses, so one command's options can never be reached
    through another's. */
 
+/* Start the registry and begin listening to the command and option
+   databases and the result cache, so an index never outlives an entry
+   it borrows.  Returns 0, or -1 when either owner cannot take another
+   observer: a registry that cannot listen does not start at all. */
 extern int sugg_index_registry_init (void);
 extern void sugg_index_registry_shutdown (void);
 extern int sugg_index_registry_ready (void);

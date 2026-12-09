@@ -531,6 +531,7 @@ test_sync (void)
 static void
 test_consistency (void)
 {
+  sugg_entry_t ghost;
   sugg_index_t *ix;
   sugg_incr_stats_t s;
   sugg_index_range_t r;
@@ -562,17 +563,23 @@ test_consistency (void)
 
   /* An index holding something the database does not: the database
      wins, because the alternative is offering a command that is not
-     there. */
-  sugg_cmddb_add ("ghost", "not indexed yet", SUGG_ORIGIN_PATH, 0);
-  sugg_index_add (ix, sugg_cmddb_lookup ("ghost"));
-  sugg_db_set_event_hook (0);	/* silence the automatic detach */
-  sugg_cmddb_remove ("ghost");
-  sugg_index_registry_shutdown ();
-  sugg_index_registry_init ();	/* reinstall the hook */
-  sugg_cmdindex_build ();
-  CHECK ("consistency: a record only the index has does not survive verify",
+     there.  The stray record is the test's own, so the index can be
+     put out of step while every pointer in it stays valid.  (This used
+     to empty the database's hook slot to stop the index hearing the
+     removal, which left it holding freed memory and forced a rebuild
+     before anything could be checked; the index now listens where no
+     hook can displace it.) */
+  sugg_entry_init (&ghost);
+  sugg_entry_set (&ghost, SUGG_KIND_COMMAND, SUGG_ORIGIN_PATH, 0, "ghost",
+		  "not in the database");
+  sugg_index_add (ix, &ghost);
+  CHECK ("consistency: a record only the index has is detected and dropped",
+	 sugg_incr_verify_command ("ghost") == SUGG_INCR_REPAIRED
+	 && sugg_index_find (ix, "ghost") == 0);
+  CHECK ("consistency: after which the two agree again",
 	 sugg_incr_verify_command ("ghost") == SUGG_INCR_OK
 	 && sugg_cmdindex_count () == sugg_cmddb_count ());
+  sugg_entry_clear (&ghost);
 
   /* Whole-index disagreement falls back to rebuilding just that
      component. */

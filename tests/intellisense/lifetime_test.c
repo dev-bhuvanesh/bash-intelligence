@@ -822,6 +822,187 @@ test_hook_contract (void)
   CHECK ("hook: no memory leaked", mem_live == 0);
 }
 
+/* ---------- 9. other observers do not displace the index -------- */
+
+static int other_db_calls, other_evict_calls;
+
+static void
+other_db_hook (int ev, int kind, const char *scope, const char *name,
+	       const sugg_entry_t *e)
+{
+  (void) ev;
+  (void) kind;
+  (void) scope;
+  (void) name;
+  (void) e;
+  other_db_calls++;
+}
+
+static void
+other_evict_hook (int kind, const char *scope, const char *query,
+		  const sugg_entry_t *items, int count)
+{
+  (void) kind;
+  (void) scope;
+  (void) query;
+  (void) items;
+  (void) count;
+  other_evict_calls++;
+}
+
+/* Distinct do-nothing observers, enough to fill either list.  Each
+   list refuses a function it already holds, so filling one takes this
+   many different functions. */
+#define NOOP_OBSERVERS(n)						\
+  static void								\
+  noop_db##n (int ev, int kind, const char *scope, const char *name,	\
+	      const sugg_entry_t *e)					\
+  {									\
+    (void) ev; (void) kind; (void) scope; (void) name; (void) e;	\
+  }									\
+  static void								\
+  noop_evict##n (int kind, const char *scope, const char *query,	\
+		 const sugg_entry_t *items, int count)			\
+  {									\
+    (void) kind; (void) scope; (void) query; (void) items; (void) count; \
+  }
+NOOP_OBSERVERS (0)
+NOOP_OBSERVERS (1)
+NOOP_OBSERVERS (2)
+NOOP_OBSERVERS (3)
+NOOP_OBSERVERS (4)
+NOOP_OBSERVERS (5)
+NOOP_OBSERVERS (6)
+NOOP_OBSERVERS (7)
+
+static sugg_db_event_fn noop_db[] =
+  {
+    noop_db0, noop_db1, noop_db2, noop_db3,
+    noop_db4, noop_db5, noop_db6, noop_db7
+  };
+static sugg_cache_evict_fn noop_evict[] =
+  {
+    noop_evict0, noop_evict1, noop_evict2, noop_evict3,
+    noop_evict4, noop_evict5, noop_evict6, noop_evict7
+  };
+#define NNOOP	((int) (sizeof (noop_db) / sizeof (noop_db[0])))
+
+static void
+test_observers_coexist (void)
+{
+  sugg_cache_config_t cfg;
+  sugg_index_range_t r;
+  const sugg_cache_result_t *cr;
+  sugg_db_event_fn prev_db;
+  sugg_cache_evict_fn prev_evict;
+  sugg_entry_t listing[3];
+  char nm[32];
+  int i;
+
+  printf ("\n-- other observers do not displace the index --\n");
+
+  /* The registry used to listen in the owners' single hook slots, so
+     the next handler installed there - by anything - silently detached
+     it, and the next removal left the index holding freed entries. */
+  fresh_all ();
+  sugg_cmddb_add ("make", "Build from a makefile", SUGG_ORIGIN_CURATED, 0);
+  sugg_cmddb_add ("man", "Display manual pages", SUGG_ORIGIN_CURATED, 0);
+  sugg_cmdindex_build ();
+
+  other_db_calls = 0;
+  prev_db = sugg_db_set_event_hook (other_db_hook);
+  CHECK ("observers: the registry no longer occupies the database slot",
+	 prev_db == 0);
+  sugg_cmddb_remove ("make");
+  sugg_cmdindex_lookup ("ma", &r);
+  CHECK ("observers: a later database hook does not detach the index",
+	 r.count == 1 && touch_range (&r) > 0);
+  CHECK ("observers: and the later hook hears the removal as well",
+	 other_db_calls == 1);
+  sugg_db_set_event_hook (prev_db);
+
+  CHECK ("observers: an observer cannot be added twice",
+	 sugg_db_add_observer (other_db_hook) == 0
+	 && sugg_db_add_observer (other_db_hook) == -1);
+  CHECK ("observers: removing it works once",
+	 sugg_db_remove_observer (other_db_hook) == 0
+	 && sugg_db_remove_observer (other_db_hook) == -1);
+  CHECK ("observers: a null observer is refused",
+	 sugg_db_add_observer ((sugg_db_event_fn) 0) == -1);
+
+  /* The same for the result cache: a second eviction hook must not
+     take the index's place. */
+  cfg.max_entries = 2;
+  cfg.max_bytes = 0;
+  sugg_cache_init (&cfg);
+  for (i = 0; i < 3; i++)
+    {
+      sprintf (nm, "Dir%d", i);
+      sugg_entry_init (&listing[i]);
+      sugg_entry_set (&listing[i], SUGG_KIND_DIRECTORY,
+		      SUGG_ORIGIN_FILESYSTEM, 0, nm, "directory");
+    }
+  sugg_cache_store (SUGG_KIND_DIRECTORY, "/srv", "", listing, 3,
+		    SUGG_ORIGIN_FILESYSTEM);
+  cr = sugg_cache_lookup (SUGG_KIND_DIRECTORY, "/srv", "");
+  sugg_dirindex_build ("/srv", 1700000000L, cr->items, cr->count);
+
+  other_evict_calls = 0;
+  prev_evict = sugg_cache_set_evict_hook (other_evict_hook);
+  CHECK ("observers: the registry no longer occupies the cache slot",
+	 prev_evict == 0);
+  for (i = 0; i < 3; i++)
+    {
+      sprintf (nm, "/elsewhere%d", i);
+      sugg_cache_store (SUGG_KIND_DIRECTORY, nm, "", listing, 1,
+			SUGG_ORIGIN_FILESYSTEM);
+    }
+  CHECK ("observers: the borrowed listing was evicted",
+	 sugg_cache_lookup (SUGG_KIND_DIRECTORY, "/srv", "") == 0);
+  CHECK ("observers: a later eviction hook does not detach the index",
+	 sugg_dirindex_lookup ("/srv", "Dir", 1700000000L, &r)
+	 != SUGG_INDEX_OK && r.count == 0);
+  CHECK ("observers: and the later hook hears the evictions as well",
+	 other_evict_calls >= 1);
+  sugg_cache_set_evict_hook (prev_evict);
+
+  /* A registry that cannot listen must not come up deaf: an index
+     nobody tells about removals is the use-after-free this replaced. */
+  sugg_index_registry_shutdown ();
+  CHECK ("observers: there are enough distinct observers to fill a list",
+	 NNOOP >= SUGG_DB_MAX_OBSERVERS && NNOOP >= SUGG_CACHE_MAX_OBSERVERS);
+  for (i = 0; i < SUGG_DB_MAX_OBSERVERS && i < NNOOP; i++)
+    sugg_db_add_observer (noop_db[i]);
+  CHECK ("observers: the registry refuses to start when the database "
+	 "cannot take another observer",
+	 sugg_index_registry_init () == -1
+	 && sugg_index_registry_ready () == 0);
+  for (i = 0; i < NNOOP; i++)
+    sugg_db_remove_observer (noop_db[i]);
+
+  for (i = 0; i < SUGG_CACHE_MAX_OBSERVERS && i < NNOOP; i++)
+    sugg_cache_add_evict_observer (noop_evict[i]);
+  CHECK ("observers: and when the cache cannot",
+	 sugg_index_registry_init () == -1
+	 && sugg_index_registry_ready () == 0);
+  for (i = 0; i < NNOOP; i++)
+    sugg_cache_remove_evict_observer (noop_evict[i]);
+
+  /* This also shows the failed start above gave back the database
+     observer it had already taken: had it not, adding it again would
+     be refused as a duplicate. */
+  CHECK ("observers: and starts once there is room",
+	 sugg_index_registry_init () == 0 && sugg_index_registry_ready ());
+
+  for (i = 0; i < 3; i++)
+    sugg_entry_clear (&listing[i]);
+  sugg_cache_shutdown ();
+  sugg_index_registry_shutdown ();
+  sugg_cmddb_shutdown ();
+  sugg_optdb_shutdown ();
+  CHECK ("observers: no memory leaked", mem_live == 0);
+}
+
 int
 main (void)
 {
@@ -835,6 +1016,7 @@ main (void)
   test_rebuild_and_reload ();
   test_stress ();
   test_hook_contract ();
+  test_observers_coexist ();
 
   printf ("\n%d passed, %d failed\n", t_pass, t_fail);
   if (mem_live != 0)

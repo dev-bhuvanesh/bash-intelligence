@@ -96,10 +96,15 @@ static sugg_cache_stats_t stats;
    changes the cache. */
 static sugg_cache_result_t hit_result;
 
-/* Lifetime observer.  See suggcache.h: an eviction is provoked by an
+/* Lifetime observers.  See suggcache.h: an eviction is provoked by an
    unrelated store, so a holder of a borrowed result has no call site of
-   its own at which to notice that its pointer just died. */
+   its own at which to notice that its pointer just died.  The single
+   slot is kept for its existing callers; the list beside it is where a
+   holder registers when nothing may displace it (see suggdb.c, which
+   has the same arrangement for the same reason). */
 static sugg_cache_evict_fn evict_hook = 0;
+static sugg_cache_evict_fn evict_observers[SUGG_CACHE_MAX_OBSERVERS];
+static int nevict_observers = 0;
 
 sugg_cache_evict_fn
 sugg_cache_set_evict_hook (sugg_cache_evict_fn fn)
@@ -110,11 +115,52 @@ sugg_cache_set_evict_hook (sugg_cache_evict_fn fn)
   return prev;
 }
 
+int
+sugg_cache_add_evict_observer (sugg_cache_evict_fn fn)
+{
+  int i;
+
+  if (fn == 0 || nevict_observers >= SUGG_CACHE_MAX_OBSERVERS)
+    return -1;
+  for (i = 0; i < nevict_observers; i++)
+    if (evict_observers[i] == fn)
+      return -1;
+  evict_observers[nevict_observers++] = fn;
+  return 0;
+}
+
+int
+sugg_cache_remove_evict_observer (sugg_cache_evict_fn fn)
+{
+  int i;
+
+  for (i = 0; i < nevict_observers; i++)
+    if (evict_observers[i] == fn)
+      {
+	for (; i + 1 < nevict_observers; i++)
+	  evict_observers[i] = evict_observers[i + 1];
+	evict_observers[--nevict_observers] = 0;
+	return 0;
+      }
+  return -1;
+}
+
+/* The list in the order added, then the slot; from a copy, so an
+   observer that changes the list changes the next eviction only. */
 static void
 announce_evict (const cache_node_t *n)
 {
-  if (evict_hook && n)
-    evict_hook (n->kind, n->scope, n->query, n->items, n->count);
+  sugg_cache_evict_fn to_call[SUGG_CACHE_MAX_OBSERVERS + 1];
+  int i, k;
+
+  if (n == 0)
+    return;
+  for (k = 0; k < nevict_observers; k++)
+    to_call[k] = evict_observers[k];
+  if (evict_hook)
+    to_call[k++] = evict_hook;
+  for (i = 0; i < k; i++)
+    (*to_call[i]) (n->kind, n->scope, n->query, n->items, n->count);
 }
 
 /* ---- small helpers ------------------------------------------------ */
