@@ -27,9 +27,13 @@ $ gi
 
 ### IntelliSense popup
 
-- **Live command suggestions.** While you type the first word, the popup
+- **Live command suggestions.** While you type a command name, the popup
   lists matching `$PATH` executables, builtins and reserved words, each with
   a one-line description.
+- **Follows the command under the cursor.** After a pipe, `;`, `&&`, `$(`,
+  a variable assignment or `sudo`, the popup works on the command being
+  typed there: `cat notes.txt | grep -` offers grep's flags. Nothing is
+  offered inside quotes or comments.
 - **Directory browser after `cd`.** Only directories are listed, with `..`
   first and hidden directories excluded. The list filters as you type, and
   `~`, relative, absolute and nested paths all work. Right arrow enters a
@@ -46,8 +50,13 @@ $ gi
   finds `chmod`. This uses optimal string alignment distance (Levenshtein
   plus adjacent transposition) and only runs when few exact matches exist.
 - **Frequently used lines.** A command line you have run four times in the
-  current session is offered again. This data is kept in memory only and is
-  never read from or written to your history file.
+  current session is offered again. Only lines the shell keeps in its
+  history count, so anything `HISTCONTROL` or `HISTIGNORE` leaves out never
+  comes back. This data is kept in memory only and is never read from or
+  written to your history file.
+- **Safe with odd file names.** Names are escaped before they are drawn, so
+  a file name carrying terminal escape sequences is shown, not obeyed, and
+  an accepted name is quoted as one shell word.
 - **Ranking.** Suggestions are ordered by exact prefix, then how often you
   used them this session, how recently, a curated popularity tier, and
   finally alphabetically.
@@ -55,7 +64,7 @@ $ gi
   more.
 - **Debounced redraws.** The suggestion list waits for typing to settle
   (50 ms by default). Typed characters are never delayed.
-- **Accurate descriptions.** About 2,500 curated table rows are compiled
+- **Accurate descriptions.** Over 2,500 curated table rows are compiled
   into the shell. A command nothing is known about gets a blank
   description, never invented text.
 
@@ -90,7 +99,7 @@ pkg download visual studio code
 ## Keyboard controls
 
 These keys apply only while the popup is visible. With no popup, every key
-behaves exactly as in stock readline.
+does what it did before, including anything your `~/.inputrc` binds to it.
 
 | Key | Action |
 |---|---|
@@ -99,11 +108,13 @@ behaves exactly as in stock readline.
 | Left | Return to the previous `cd` browsing level |
 | Enter | Commit the highlighted suggestion; press Enter again to run it |
 | TAB | Close the popup and use normal readline completion |
-| Esc (or Esc Esc) | Close the popup and restore what you typed |
+| Esc Esc | Close the popup and restore what you typed (emacs mode; in vi mode Esc leaves insert mode as usual) |
 
 Accepting a command such as `cd` inserts it with a trailing space and opens
 the matching list straight away. Nothing is executed until you press Enter.
-Ctrl+C, Ctrl+D and Ctrl+L are deliberately left unbound.
+Ctrl+C, Ctrl+D, Ctrl+L and a single Esc are deliberately left unbound. The
+popup's own commands are named (`intellisense-next`,
+`intellisense-dismiss`, …), so `~/.inputrc` can bind them to other keys.
 
 ---
 
@@ -118,8 +129,8 @@ Ctrl+C, Ctrl+D and Ctrl+L are deliberately left unbound.
 | `BASH_PKG_ALIASES=0` | Do not define the `install`/`update`/… aliases |
 
 The popup also switches itself off when stdin or stdout is not a terminal,
-when `TERM` is unset, `dumb` or `emacs`, or when the terminal does not answer
-cursor-position queries.
+or when `TERM` is unset, `dumb` or `emacs`. It never starts in a
+non-interactive shell, and it never queries the terminal.
 
 ---
 
@@ -131,7 +142,8 @@ make
 ./bash --norc -i          # try it without installing
 ```
 
-> **Make sure `configure` reports `using libtinfo`.** Install
+> **Make sure `configure` does not report `using gnutermcap`** (`using
+> libtinfo`, or `using libtermcap` on Ubuntu, is right). Install
 > `libncurses-dev` (Debian/Ubuntu) or `ncurses-devel` (Fedora/RHEL) first.
 > Without a terminfo library, `configure` falls back to the bundled termcap,
 > readline disables bracketed paste, and **a pasted multi-line block runs
@@ -164,11 +176,14 @@ sh tests/intellisense/run.sh        # IntelliSense suites (needs python3 and a b
 cd tests && sh run-all              # upstream Bash regression suite
 ```
 
-`tests/intellisense/` contains C unit and benchmark suites, plus
-`integration_pty.py`, which drives the built shell through a
-pseudo-terminal and checks the raw output bytes. `run.sh` also reruns the
-memory-lifetime and efficiency suites under AddressSanitizer and
-UndefinedBehaviorSanitizer when they are available.
+`tests/intellisense/` contains C unit and benchmark suites, a lint for the
+description tables, tests for `pkg`, and `integration_pty.py`, which drives
+the built shell through a pseudo-terminal and checks both the output bytes
+and what the screen shows. `run.sh` runs every suite even after a failure,
+prints a summary, and reruns the memory-lifetime and efficiency suites
+under AddressSanitizer and UndefinedBehaviorSanitizer when they are
+available. GitHub Actions builds a clean checkout and runs all of it on
+every push.
 
 ---
 
@@ -179,23 +194,26 @@ key press
   → readline edits and repaints the line   (unchanged)
   → sugg_redisplay_hook()                  lib/readline/suggestion.c
       → wait for typing to settle (debounce)
+      → find the command under the cursor  lib/readline/ctxparse.c
       → choose a mode: command | cd | file | flag
       → collect, rank and draw the popup   one write(2) per frame
 ```
 
 All new code lives in separate files. The only change to the shell core is
-a short block in `bashline.c` (`initialize_readline()`) that starts the
-engine and defines the `pkg` aliases. The other changes add build rules to
-three `Makefile.in` files.
+in `bashline.c` (`initialize_readline()`): in interactive shells it starts
+the engine, tells it what each line being read is, and defines the `pkg`
+aliases. The other changes add build rules to three `Makefile.in` files and
+list the new files in `MANIFEST`.
 
 | Module (`lib/readline/`) | Role |
 |---|---|
 | `suggestion.c` | Engine, readline hook, modes, key bindings, debounce |
 | `popup.c` | VT100/ECMA-48 renderer, layout and scrollbar |
-| `matcher.c` | Trie over `$PATH`, rebuilt only when `$PATH` changes |
+| `ctxparse.c` | Which command the cursor is in |
+| `matcher.c` | Trie over `$PATH`, rebuilt when `$PATH` or one of its directories changes |
 | `descriptions.c` | Curated descriptions, popularity tiers and flag tables |
 | `fuzzy.c` | Typo-tolerant matching |
-| `cache.c` | Directory listing cache and result LRU cache |
+| `cache.c`, `dirstamp.c` | Directory listing cache, its change stamps, and the result LRU cache |
 | `ranking.c`, `histmatch.c` | Session-only frequency and recency, promoted lines |
 | `fileicons.c` | File-type classification |
 
@@ -208,9 +226,10 @@ on-disk cache, prefix indexes, incremental updates, string interning, lazy
 descriptions and bounded result windows. They are waiting for a later
 integration step.
 
-**Measured performance** (from the bundled benchmarks): about 3 µs per
-keystroke lookup across 50,000 commands, a 1.4 µs directory-cache hit, and
-about 1.1 MiB of trie memory for 50,000 names.
+**Measured performance** (from the bundled benchmarks, which vary by
+machine): a few microseconds per keystroke lookup across 50,000 commands, a
+directory-cache hit well under 2 µs, and about 1.1 MiB of trie memory for
+50,000 names.
 
 ---
 

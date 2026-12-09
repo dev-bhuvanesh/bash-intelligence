@@ -1,13 +1,28 @@
-Bash IntelliSense - complete files (v16: C# + wider file coverage, color modes;
-32 unit + 66 integration tests)
+Bash IntelliSense - building and trying it
 
-INSTALL OVER YOUR EXISTING TREE:
-    cp -rv ./ ~/Desktop/project/bash/bash-shell/bash-5.3/
-    cd ~/Desktop/project/bash/bash-shell/bash-5.3
-    touch aclocal.m4 configure config.h.in
-    ./config.status
+The repository holds sources only; configure and make produce the rest.
+INSTALL describes upstream Bash's own build in full.
+
+BUILD:
+    ./configure
     make
-    sh tests/intellisense/run.sh   (expect 32 passed, then 66 passed)
+    sh tests/intellisense/run.sh     (ends with "14 suites passed, 0 failed")
 
-Nerd icons (after installing a Nerd Font in your terminal):
-    BASH_INTELLISENSE_ICONS=nerd ./bash --norc
+configure must find a terminfo library.  If it reports "using gnutermcap",
+bracketed paste will be off and a pasted multi-line block runs line by
+line.  Install libncurses-dev (or ncurses-devel) and configure again, or,
+with only the runtime library present:
+    mkdir -p .termlib
+    ln -sf /lib/x86_64-linux-gnu/libtinfo.so.6 .termlib/libtinfo.so
+    ./configure LDFLAGS="-L$PWD/.termlib"
+
+If make tries to run autoconf or bison in a fresh clone, the checkout gave
+the shipped configure or parser an older timestamp than its source:
+    touch configure.ac aclocal.m4 config.h.in parse.y
+    sleep 1; touch configure y.tab.c y.tab.h parser-built
+
+TRY IT WITHOUT INSTALLING:
+    ./bash --norc -i
+    BASH_INTELLISENSE=0 ./bash --norc -i      (the feature off)
+
+README.INTELLISENSE documents the feature and its settings.

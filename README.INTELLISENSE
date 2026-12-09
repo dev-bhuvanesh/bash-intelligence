@@ -12,11 +12,10 @@ Nothing here changes non-interactive Bash.  Scripts, pipes and
 
 What it does
 ------------
-* While you type the first word of a command, a suggestion menu
-  appears under the cursor listing matching executables from $PATH,
-  shell builtins and reserved words -- updated after every keystroke,
-  no TAB required.  Each row carries a short description where one is
-  known:
+* While you type a command name, a suggestion menu appears under the
+  cursor listing matching executables from $PATH, shell builtins and
+  reserved words -- updated after every keystroke, no TAB required.
+  Each row carries a short description where one is known:
 
       $ gi
         git                 Version control
@@ -28,21 +27,34 @@ What it does
   A command nothing is known about gets a blank description rather
   than an invented one.
 
+* The menu follows the command the cursor is in, not the first word of
+  the line.  A new command starts after |, ;, &, a newline, ( and $(,
+  so && and || are covered; leading assignments (FOO=1) and the words
+  that run the command after them (sudo, env, time, nohup, command,
+  exec, if, then, do, ...) are looked past.  So "cat notes.txt | grep -"
+  offers grep's flags, "sudo vim no" lists files and "FOO=1 cd " lists
+  directories.  Inside a quoted string, a comment, an arithmetic
+  expression or a ${...} expansion nothing is offered.  This is a
+  heuristic over the text typed so far (lib/readline/ctxparse.c), not
+  the shell's parser, and when in doubt it offers nothing.
+
 * Typo tolerance: if what you have typed is not itself a known command
   and matches few commands exactly, close spellings are offered too --
   "cet" finds cat, "mkdr" finds mkdir, "chmdo" finds chmod.  The
   distance measure is optimal string alignment (Levenshtein plus
   adjacent transposition).  Set BASH_INTELLISENSE_FUZZY=0 to disable.
 
-* Frequently used command lines are promoted into the menu.  The
-  source is this shell's own session table, not the shell's history
-  list, so promotion behaves identically whatever HISTSIZE,
-  HISTCONTROL or "set +o history" are doing, and a line read from the
-  history file at startup is never suggested -- only lines actually
-  executed in this shell are counted.  A line appears from its fourth
-  use, at most four are shown, and they are ordered by how often they
-  have been used, then by how recently.  Everything is in memory only
-  and gone when the shell exits.
+* Frequently used command lines are promoted into the menu.  A line is
+  learned only once the shell has put it in its history list, so
+  anything HISTCONTROL, HISTIGNORE or "set +o history" keeps out of
+  the history -- a command typed with a leading space to hide it, say
+  -- never comes back as a suggestion.  The counts live in this shell's
+  own session table: a line read from the history file at startup is
+  never suggested, a reply typed to `read -e' is never learned, and
+  only lines run in this shell are counted.  A line appears from its
+  fourth use, at most four are shown, and they are ordered by how
+  often they have been used, then by how recently.  Everything is in
+  memory only and gone when the shell exits.
 
 * File arguments: after file-consuming commands (vim, nano, cat,
   less, cp, mv, rm, code, python, tar and friends) the menu lists the
@@ -51,6 +63,14 @@ What it does
   in.  File-type classification lives in lib/readline/fileicons.c
   (extension table plus Makefile/Dockerfile special cases) and is used
   by the file suggestion provider.
+
+* Names are never trusted.  A file name reaches the terminal only
+  through one escaping pass -- control characters are shown as ^X,
+  anything the locale cannot print as '?' -- so a name carrying a
+  terminal escape sequence is displayed, not obeyed.  An accepted or
+  previewed name is quoted as one shell word, the way TAB completion
+  quotes it: "my file.txt" stays one argument, and a name containing
+  ";" is never run.
 
 * A built-in cheat sheet: after a common command's name (ls, rm, cp,
   grep, tar, git, apt, systemctl and many more), the menu offers its
@@ -72,8 +92,8 @@ What it does
   returns to the previous browsing level.  The browser keeps a stack,
   quotes names containing shell metacharacters, and re-anchors the menu
   as the preview path grows or shrinks.  Enter commits the current
-  preview, while Escape dismisses the browser and restores the original
-  text (the existing ESC ESC sequence remains supported).
+  preview; ESC ESC dismisses the browser and restores the original
+  text.
 
 * Long result sets scroll.  At most eight rows are shown at a time; a
   narrow scrollbar appears at the right edge when there is more, its
@@ -84,7 +104,11 @@ What it does
 * Redraws are debounced.  The expensive work waits for typing to
   settle -- 50 ms by default, BASH_INTELLISENSE_DEBOUNCE_MS to change
   it, 0 to disable.  Typed characters are never delayed by this; only
-  the menu refresh is.
+  the menu refresh is.  A keyboard macro is not debounced at all.
+
+* Newly installed programs are noticed.  Once per prompt the $PATH
+  directories are checked (one stat(2) each), so a program the
+  previous command installed is offered and one it removed is not.
 
 
 Appearance
@@ -98,8 +122,10 @@ removed so that every suggestion type starts its name in the same
 column.
 
 Set BASH_INTELLISENSE_THEME=box for the classic bordered box, or
-=flat to force the flat menu.  Non-UTF-8 locales always get the ASCII
-box.
+=flat to force the flat menu.  Outside UTF-8 locales the default is
+the ASCII box.  Either way the frame is never wider than the
+terminal: descriptions give way first, and a name too long even for
+that is clipped.
 
 
 External commands
@@ -120,13 +146,26 @@ Keyboard controls (only while a menu is visible)
   Enter         if you moved the highlight: the first Enter commits
                 the suggestion into the line, a second Enter runs it;
                 otherwise Enter executes the line as usual
-  TAB           dismiss the menu and hand over to stock readline
+  TAB           dismiss the menu and hand over to readline
                 completion
-  ESC            close the menu and restore what you had typed
-  ESC ESC        compatibility sequence for the same dismissal
+  ESC ESC       close the menu and restore what you had typed (emacs
+                mode; in vi mode ESC leaves insert mode as usual, and
+                the menu is hidden in command mode)
 
-Every key behaves exactly as stock readline when no menu is shown.
-Ctrl-C, Ctrl-D and Ctrl-L are deliberately not bound at all.
+When no menu is shown, every key does what it did before the menu was
+installed: the stock readline command, or whatever ~/.inputrc bound to
+it, macros and numeric arguments included.  A bare ESC is never bound,
+so it stays the Meta prefix in emacs mode.  Ctrl-C, Ctrl-D and Ctrl-L
+are deliberately not bound at all.
+
+The menu's own commands have names, registered before ~/.inputrc is
+read, so they can be bound like any other readline command:
+
+  intellisense-previous      intellisense-next
+  intellisense-forward       intellisense-backward
+  intellisense-complete      intellisense-accept-line
+  intellisense-self-insert   intellisense-rubout
+  intellisense-dismiss
 
 
 Environment variables
@@ -136,6 +175,7 @@ Environment variables
   BASH_INTELLISENSE_FUZZY=0      disable typo-tolerant matching
   BASH_INTELLISENSE_THEME        box | flat  (default: flat in UTF-8)
   BASH_PKG_ALIASES=0             do not predefine the pkg aliases
+                                 (independent of BASH_INTELLISENSE)
 
 
 Turning it off
@@ -143,9 +183,13 @@ Turning it off
   BASH_INTELLISENSE=0 bash        # or =no / =off
 
 The feature also disables itself automatically when stdin/stdout are
-not a terminal, when TERM is unset/dumb/emacs, or when the terminal
-does not answer cursor-position queries -- so scripts, pipes,
-`bash -c` and non-interactive shells are byte-for-byte unchanged.
+not a terminal or TERM is unset/dumb/emacs, and it never starts in a
+shell that is not interactive -- so scripts, pipes, `bash -c` and
+non-interactive shells are byte-for-byte unchanged, and `bind' or
+`read -e' in a script sees exactly what upstream Bash shows it.  It
+never queries the terminal, so a terminal that ignores queries works.
+At an interactive prompt, a `read -e' reply, a here-document body and
+the inside of a quoted string continued onto a PS2 line get no menu.
 
 
 Architecture: what is active
@@ -155,49 +199,78 @@ keystroke.  All are under lib/readline/, isolated from existing code:
 
   suggestion.c/.h  engine + readline glue.  Hooks rl_redisplay_function
                    so the menu is recomputed after readline repaints
-                   the line; installs key bindings that fall through to
-                   the stock commands when no menu is visible; owns
-                   context detection, the debounce and inline preview.
+                   the line; installs named key commands that run
+                   whatever the key was bound to before when no menu is
+                   visible; owns the four modes, the debounce, inline
+                   preview, quoting of inserted names, and the per-line
+                   lifecycle (state reset as each line begins, the menu
+                   erased whenever readline gives up the terminal).
+  ctxparse.c/.h    which simple command the cursor is in: quotes,
+                   comments, substitutions, separators, assignments and
+                   prefix words such as sudo.  Pure; no allocation.
   matcher.c/.h     trie over every executable in $PATH plus registered
                    builtins/keywords.  Built lazily on first use,
-                   rebuilt only when the value of $PATH changes.
+                   rebuilt when the value of $PATH changes or one of its
+                   directories does (checked once per prompt).
                    Slab-allocated nodes; sibling lists keep memory at
                    ~1.1 MiB for 50,000 commands.
-  cache.c/.h       (1) mtime-validated directory cache holding
-                   subdirectory listings with hidden/symlink/git/mount
-                   flags precomputed; (2) generation-checked LRU cache
-                   of complete query results.
+  cache.c/.h       (1) directory cache keyed by device and inode, so
+                   "." and the path it names share one listing,
+                   validated by dirstamp.c, holding subdirectory
+                   listings with hidden/symlink/git/mount flags
+                   precomputed; (2) generation-checked LRU cache of
+                   complete query results.
+  dirstamp.c/.h    one stamp of a directory: device, inode, change and
+                   modification times to the nanosecond, and size.  A
+                   listing read within two seconds of the directory's
+                   last change is re-read on its next use, because a
+                   stamp that young cannot rule out a later change in
+                   the same clock tick.
   ranking.c/.h     per-session frequency/recency table (FNV-1a hash,
                    open addressing) and the ranking comparator:
                    exact prefix > frequency > recency > popularity >
-                   alphabetical.  RAM only.
+                   alphabetical.  RAM only, and bounded: at 4,096
+                   entries it keeps the better half.
   histmatch.c/.h   promoted command lines, read out of the ranking
                    table above rather than the shell's history list.
   fuzzy.c/.h       typo-tolerant fallback: optimal string alignment
                    distance with early cutoff, scored against
                    popularity.  Runs only when few exact matches were
                    found and the typed word is not itself a command.
-  descriptions.c/.h  the curated data: command descriptions,
-                   tool-family fallback patterns, a popularity tier
-                   table, and per-command flag/subcommand tables.
+  descriptions.c/.h  the curated data: 2,256 command descriptions,
+                   90 tool-family fallback patterns, a popularity tier
+                   table, and flag/subcommand tables for 28 commands.
                    Static tables only - nothing is looked up at run
-                   time and no process is ever spawned.
+                   time and no process is ever spawned.  The
+                   description and popularity tables get a name-sorted
+                   index on first use, so those lookups are binary
+                   searches.
   fileicons.c/.h   extension/filename -> file-type class for file suggestions.
   popup.c/.h       renderer.  Plain VT100/ECMA-48 sequences on the rows
-                   below the edit line, emitted as a single write(2) per
-                   frame from a reused buffer.  Cursor position comes
-                   from a DSR (ESC[6n) round trip; unresponsive
-                   terminals disable the menu for the session.  Owns
-                   the layout calculator and the scrollbar.
+                   below readline's edit area, emitted as a single
+                   write(2) per frame from a reused buffer.  It never
+                   asks the terminal where the cursor is: the frame is
+                   placed relative to the rows readline itself drew,
+                   so a wrapped line is never painted over.  Owns the
+                   layout calculator, the scrollbar and the escaping
+                   of every name it shows.
 
 Integration points (small, guarded):
-  bashline.c            initialize_readline() calls sugg_initialize(),
-                        registers builtins and reserved words with the
-                        matcher, and predefines the pkg
-                        aliases.  This is the only touch point in the
-                        shell core.
-  lib/readline/Makefile.in, Makefile.in
-                        build the new objects into libreadline.
+  bashline.c            initialize_readline(), in interactive shells
+                        only, names the key commands before ~/.inputrc
+                        is read, gives the engine a hook that says what
+                        each line being read is (command line, `read -e'
+                        reply, here-document, continuation), calls
+                        sugg_initialize(), registers the enabled
+                        builtins and the reserved words with the
+                        matcher, and predefines the pkg aliases for
+                        names nothing else answers to.  This is the
+                        only touch point in the shell core.
+  lib/readline/Makefile.in, Makefile.in, builtins/Makefile.in
+                        build the new objects into libreadline and the
+                        pkg builtin into the shell.
+  MANIFEST              lists the new files, so support/mkclone copies
+                        them.
 
 Command execution, the parser grammar and shell semantics are not
 touched.
@@ -263,12 +336,16 @@ Persistent cache, and what is never persisted.
   command names, normalized descriptions, option tables -- under
   $XDG_CACHE_HOME/bash-intellisense (or ~/.cache/...) so a restart does
   not have to rediscover them.  It is never the source of truth:
-  every byte can be rebuilt from the providers, it is validated on load
-  against a schema version, a source identity and a checksum, anything
-  failing validation is deleted rather than repaired, writes are atomic
-  (temporary file plus rename), and the directory is created lazily on
-  first write so startup performs no I/O.  Like the rest of the group
-  above, it is not yet connected.
+  every byte can be rebuilt from the providers, and it is validated on
+  load against a schema version, a source identity and a checksum.  A
+  damaged file is deleted rather than repaired; an intact one written
+  for another $PATH, binary or build is left alone, and each $PATH
+  keeps its own command file.  Every write goes to its own exclusive
+  temporary file and is renamed into place, the directory is used only
+  if it is a real directory owned by you and writable by nobody else,
+  and it is created lazily on first write so startup performs no I/O.
+  Any failure means "not cached".  Like the rest of the group above,
+  it is not yet connected.
 
 Lazy descriptions, and the redraw path.
   lazydesc.c separates knowing that a command exists from knowing what
@@ -285,13 +362,20 @@ Lazy descriptions, and the redraw path.
   re-derived.
 
 
-Performance (measured, see tests/intellisense/)
------------------------------------------------
-  one-time trie build, 50,000 executables   ~97 ms  (first keystroke)
-  steady-state lookup per keystroke         ~3.2 µs (target: <1 ms)
-  directory-cache hit                       ~1.4 µs (one stat(2))
-  LRU result-cache hit                      ~29 ns
-  trie memory for 50,000 names              ~1.13 MiB, 582 mallocs
+Performance (measured by tests/intellisense/unit_bench.c)
+---------------------------------------------------------
+  one-time trie build, 50,000 executables   ~50-60 ms (first keystroke)
+  steady-state lookup per keystroke         ~2.3 µs (target: <1 ms)
+  directory-cache hit                       ~0.3 µs (one stat(2))
+  LRU result-cache hit                      ~33 ns
+  description lookup                        ~70 ns  (binary search)
+  which command the cursor is in            ~0.3-0.5 µs, 119-byte line
+  trie memory for 50,000 names              ~1.13 MiB
+
+  Figures from a 2026-12-09 run in a cloud container; yours will
+  differ.  The session ranking table is bounded, so a history-line scan
+  costs ~15 µs at 100,000 distinct lines run, where it used to grow
+  without limit (~1.2 ms).
 
 Typing a command never scans $PATH; typing a cd argument never re-reads
 an unchanged directory.
@@ -305,6 +389,9 @@ without ordering the whole result set.
 
 Build
 -----
+The repository tracks sources only; configure and make produce
+everything else.
+
   ./configure
   make
 
@@ -318,28 +405,41 @@ One caveat worth knowing: configure needs to find a terminfo library
 back to the bundled termcap, which cannot read the terminal
 description, and readline then disables bracketed paste -- with the
 result that a pasted multi-line block executes itself line by line.
-Check that configure reports "using libtinfo" rather than "using
-gnutermcap".
+Check that configure does not report "using gnutermcap" (it should
+say "using libtinfo", or "using libtermcap" where that is a link to
+it); the test suite also checks that the first prompt turns bracketed
+paste on.
 
 
 Tests
 -----
   sh tests/intellisense/run.sh        # from the top of the build tree
 
-  * unit_bench.c        43 unit tests plus benchmarks for the matcher,
-                        directory cache, LRU cache, ranking, fuzzy and
-                        description modules
-  * integration_pty.py  118 end-to-end tests driving the built bash on
-                        a pseudo-terminal: menu contents, filtering,
-                        ".."-first ordering, arrow keys and inline
-                        cd browser navigation, path re-anchoring,
-                        accept semantics, ESC-close, debounce,
-                        multi-line paste, TERM=dumb and
-                        BASH_INTELLISENSE=0 opt-outs, ASCII fallback
+run.sh builds and runs every suite in a private temporary directory,
+keeps going after a failure, and ends with a summary; its exit status
+is non-zero if anything failed.  It needs a built ./bash and python3.
+
+  * unit_bench.c        unit tests plus benchmarks for the matcher,
+                        directory cache and stamps, LRU cache, ranking,
+                        fuzzy, description and context modules
+  * integration_pty.py  end-to-end tests driving the built bash on a
+                        pseudo-terminal, with a small screen model
+                        (vtscreen.py): menu contents, filtering, the
+                        command under the cursor, arrow keys and the cd
+                        browser, accept semantics, quoting, inputrc
+                        bindings, vi mode, history policy, resizes,
+                        multi-line paste, the opt-outs
+  * tables_lint.py      the description tables' data: duplicates,
+                        unreachable rows, wording
+  * pkgmgr_test.c, pkg_builtin_test.py
+                        the pkg backend's command strings, and the
+                        builtin driven with stand-in package tools
 
   The not-yet-connected modules have their own suites in the same
   directory - data layer, in-memory cache, persistent cache, prefix
-  index, incremental updates, lifetime/ownership and efficiency -
-  which run.sh builds and runs alongside the two above.  The
+  index, incremental updates, lifetime/ownership and efficiency.  The
   lifetime and efficiency suites are additionally re-run under
   AddressSanitizer and UndefinedBehaviorSanitizer where available.
+
+  A GitHub Actions workflow (.github/workflows/intellisense.yml)
+  builds a clean checkout and runs all of it on every push.
