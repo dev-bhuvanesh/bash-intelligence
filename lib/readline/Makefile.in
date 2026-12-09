@@ -94,7 +94,11 @@ CSOURCES = $(srcdir)/readline.c $(srcdir)/funmap.c $(srcdir)/keymaps.c \
 	   $(srcdir)/suggestion.c $(srcdir)/matcher.c $(srcdir)/cache.c \
 	   $(srcdir)/ranking.c $(srcdir)/popup.c $(srcdir)/histmatch.c \
 	   $(srcdir)/descriptions.c $(srcdir)/fileicons.c \
-	   $(srcdir)/fuzzy.c $(srcdir)/dirstamp.c $(srcdir)/ctxparse.c
+	   $(srcdir)/fuzzy.c $(srcdir)/dirstamp.c $(srcdir)/ctxparse.c \
+	   $(srcdir)/suggmodel.c $(srcdir)/dbversion.c $(srcdir)/datastore.c \
+	   $(srcdir)/suggdb.c $(srcdir)/suggcache.c $(srcdir)/pcache.c \
+	   $(srcdir)/prefixidx.c $(srcdir)/incremental.c $(srcdir)/strpool.c \
+	   $(srcdir)/lazydesc.c $(srcdir)/resultwin.c
 
 # The header files for this library.
 HSOURCES = readline.h rldefs.h chardefs.h keymaps.h history.h histlib.h \
@@ -102,7 +106,9 @@ HSOURCES = readline.h rldefs.h chardefs.h keymaps.h history.h histlib.h \
 	   ansi_stdlib.h rlstdc.h tcap.h xmalloc.h rlprivate.h rlshell.h \
 	   rltypedefs.h rlmbutil.h colors.h parse-colors.h \
 	   suggestion.h matcher.h cache.h ranking.h popup.h histmatch.h fileicons.h fuzzy.h \
-	   descriptions.h dirstamp.h ctxparse.h
+	   descriptions.h dirstamp.h ctxparse.h \
+	   suggmodel.h dbversion.h datastore.h suggdb.h suggcache.h pcache.h \
+	   prefixidx.h incremental.h strpool.h lazydesc.h resultwin.h
 
 HISTOBJ = history.o histexpand.o histfile.o histsearch.o shell.o savestring.o \
 	  mbutil.o
@@ -384,15 +390,19 @@ suggestion.o: posixselect.h xmalloc.h
 suggestion.o: ${BUILD_DIR}/config.h
 suggestion.o: descriptions.h ctxparse.h
 matcher.o: matcher.c matcher.h dirstamp.h rlshell.h xmalloc.h ${BUILD_DIR}/config.h
+matcher.o: rldefs.h rlconf.h rlstdc.h
 cache.o: cache.c cache.h dirstamp.h posixstat.h posixdir.h xmalloc.h ${BUILD_DIR}/config.h
+cache.o: rldefs.h rlconf.h rlstdc.h
 ranking.o: ranking.c ranking.h descriptions.h xmalloc.h ${BUILD_DIR}/config.h
+ranking.o: rldefs.h rlconf.h rlstdc.h
 dirstamp.o: dirstamp.c dirstamp.h ${BUILD_DIR}/config.h
 ctxparse.o: ctxparse.c ctxparse.h ${BUILD_DIR}/config.h
 popup.o: popup.c popup.h suggestion.h readline.h rldefs.h rlprivate.h
-popup.o: rlshell.h xmalloc.h
+popup.o: rlshell.h xmalloc.h rlconf.h rlstdc.h
 popup.o: ${BUILD_DIR}/config.h
 histmatch.o: histmatch.c histmatch.h ranking.h ${BUILD_DIR}/config.h
 fuzzy.o: fuzzy.c fuzzy.h matcher.h descriptions.h rlshell.h xmalloc.h ${BUILD_DIR}/config.h
+fuzzy.o: rldefs.h rlconf.h rlstdc.h
 descriptions.o: descriptions.c descriptions.h ${BUILD_DIR}/config.h
 fileicons.o: fileicons.c fileicons.h suggestion.h ${BUILD_DIR}/config.h
 suggmodel.o: suggmodel.c suggmodel.h xmalloc.h ${BUILD_DIR}/config.h

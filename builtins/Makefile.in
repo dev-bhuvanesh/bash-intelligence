@@ -321,6 +321,7 @@ set.o: set.def
 setattr.o: setattr.def
 shift.o: shift.def
 shopt.o: shopt.def
+pkg.o: pkg.def
 source.o: source.def
 suspend.o: suspend.def
 test.o: test.def
@@ -619,6 +620,14 @@ shopt.o: $(topdir)/subst.h $(topdir)/externs.h $(BASHINCDIR)/maxpath.h
 shopt.o: $(topdir)/shell.h $(topdir)/syntax.h $(topdir)/unwind_prot.h $(topdir)/variables.h $(topdir)/conftypes.h
 shopt.o: $(srcdir)/common.h $(srcdir)/bashgetopt.h ../pathnames.h
 shopt.o: $(topdir)/bashhist.h $(topdir)/bashline.h $(topdir)/sig.h
+pkg.o: $(topdir)/command.h ../config.h $(BASHINCDIR)/memalloc.h
+pkg.o: $(topdir)/error.h $(topdir)/general.h $(topdir)/xmalloc.h
+pkg.o: $(topdir)/quit.h $(topdir)/dispose_cmd.h $(topdir)/make_cmd.h
+pkg.o: $(topdir)/subst.h $(topdir)/externs.h $(BASHINCDIR)/maxpath.h
+pkg.o: $(topdir)/shell.h $(topdir)/syntax.h $(topdir)/unwind_prot.h $(topdir)/variables.h $(topdir)/conftypes.h
+pkg.o: $(srcdir)/common.h $(srcdir)/bashgetopt.h ../pathnames.h $(topdir)/sig.h
+pkg.o: $(topdir)/bashtypes.h $(topdir)/bashansi.h $(topdir)/flags.h $(topdir)/trap.h
+pkg.o: $(topdir)/execute_cmd.h $(topdir)/pkgmgr.h
 source.o: $(topdir)/command.h ../config.h $(BASHINCDIR)/memalloc.h
 source.o: $(topdir)/error.h $(topdir)/general.h $(topdir)/xmalloc.h $(topdir)/findcmd.h
 source.o: $(topdir)/quit.h $(topdir)/dispose_cmd.h $(topdir)/make_cmd.h $(topdir)/sig.h
@@ -756,6 +765,7 @@ set.o: ${topdir}/bashintl.h ${LIBINTL_H} $(BASHINCDIR)/gettext.h
 setattr.o: ${topdir}/bashintl.h ${LIBINTL_H} $(BASHINCDIR)/gettext.h
 shift.o: ${topdir}/bashintl.h ${LIBINTL_H} $(BASHINCDIR)/gettext.h
 shopt.o: ${topdir}/bashintl.h ${LIBINTL_H} $(BASHINCDIR)/gettext.h
+pkg.o: ${topdir}/bashintl.h ${LIBINTL_H} $(BASHINCDIR)/gettext.h
 source.o: ${topdir}/bashintl.h ${LIBINTL_H} $(BASHINCDIR)/gettext.h
 suspend.o: ${topdir}/bashintl.h ${LIBINTL_H} $(BASHINCDIR)/gettext.h
 type.o: ${topdir}/bashintl.h ${LIBINTL_H} $(BASHINCDIR)/gettext.h
