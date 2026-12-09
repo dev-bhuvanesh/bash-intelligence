@@ -23,7 +23,7 @@
 
 /* How many distinct matches are surfaced in the popup. */
 #define SUGG_HIST_SHOW	4
-#define SUGG_HIST_MIN_USES	3	/* appear only after this many uses */
+#define SUGG_HIST_MIN_USES	3	/* appear once used more than this */
 
 /* Collect up to MAX distinct history lines that start with the PLEN
    bytes of PREFIX, most recent first, into OUT as malloc'd strings the

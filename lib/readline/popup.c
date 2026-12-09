@@ -703,9 +703,11 @@ dirish_icon (int icon)
 	 icon == SUGG_ICON_USB;
 }
 
-/* Icon set selected by BASH_INTELLISENSE_ICONS: 0 = emoji (default),
-   1 = Nerd Font devicons/Font Awesome mix, 2 = Font Awesome only.
-   Both non-default modes need a patched Nerd Font installed. */
+/* Icon set selected by BASH_INTELLISENSE_ICONS: "nerd", the default
+   (also for an unknown value), for the Nerd Font devicons/Font Awesome
+   mix; "fa" or "fontawesome" for Font Awesome only; "emoji" without a
+   patched Nerd Font.  Consulted only when an icon column is laid out,
+   which the current layout never does (see iconw in sugg_popup_draw). */
 #define ICONS_EMOJI	0
 #define ICONS_NERD	1
 #define ICONS_FA	2
