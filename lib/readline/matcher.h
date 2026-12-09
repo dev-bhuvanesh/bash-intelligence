@@ -28,7 +28,8 @@ extern void sugg_matcher_add (const char *name);
 /* Collect up to MAX command names starting with PREFIX into OUT.  The
    returned strings are malloc'd; the caller owns and frees them.  The
    trie is built lazily on first use and rebuilt automatically whenever
-   the value of $PATH changes.  Returns the number of matches. */
+   the value of $PATH changes, or sugg_matcher_revalidate finds that one
+   of its directories did.  Returns the number of matches. */
 extern int sugg_matcher_lookup (const char *prefix, char **out, int max);
 
 /* Callback for sugg_matcher_foreach.  NAME is only valid for the
@@ -54,5 +55,12 @@ extern unsigned int sugg_matcher_generation (void);
 
 /* Force a rebuild on the next lookup. */
 extern void sugg_matcher_invalidate (void);
+
+/* Check whether any $PATH directory the trie was built from has changed
+   since - a program installed or removed - and if so have the next
+   lookup rebuild it.  Costs one stat per $PATH directory, so the engine
+   calls it once per command line, never per keystroke.  Returns non-zero
+   when a rebuild is due. */
+extern int sugg_matcher_revalidate (void);
 
 #endif /* _SUGG_MATCHER_H_ */

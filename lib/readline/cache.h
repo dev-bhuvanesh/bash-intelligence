@@ -21,7 +21,7 @@
 #ifndef _SUGG_CACHE_H_
 #define _SUGG_CACHE_H_
 
-/* One cached directory entry (subdirectories only). */
+/* One cached directory entry. */
 typedef struct sugg_dent
 {
   char *name;			/* entry name, no trailing slash */
@@ -33,10 +33,13 @@ typedef struct sugg_dent
 }
 sugg_dent_t;
 
-/* Return the cached listing of directory DIR (subdirectories only,
-   sorted: visible entries alphabetically, then hidden entries
-   alphabetically).  The listing is (re)read from disk only when the
-   directory's mtime changes.  On success stores the entry array in
+/* Return the cached listing of directory DIR (all entries, sorted:
+   visible entries alphabetically, then hidden entries alphabetically).
+   A listing belongs to the directory's device and inode, whatever path
+   named it, and is re-read when the directory's modification or change
+   time (to the nanosecond where available) or size differs, or when it
+   was read too soon after a change for those to be trusted.  On success
+   stores the entry array in
    *ENTS and returns the entry count; returns -1 if DIR cannot be
    read.  The returned array is owned by the cache; do not free it and
    do not use it across another sugg_dircache_get call. */

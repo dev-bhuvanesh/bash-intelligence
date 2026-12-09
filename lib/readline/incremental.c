@@ -49,6 +49,7 @@
 #include "prefixidx.h"
 #include "pcache.h"
 #include "incremental.h"
+#include "dirstamp.h"
 
 /* Longest record name whose prefixes are invalidated one by one.  A
    name longer than this has its whole scope dropped instead: the point
@@ -56,11 +57,15 @@
    some length it stops being. */
 #define INCR_MAX_PREFIX_WALK	128
 
+/* A path watch remembers its source as a full stamp (see dirstamp.h).
+   It used to be a single long, mtime XOR (size << 1): a change within
+   the second went unseen, and an mtime two seconds later with a size one
+   smaller cancelled out to the same value. */
 typedef struct watch
   {
     char *key;			/* owned */
     char *value;		/* owned, string watches only        */
-    long mtime;			/* path watches                      */
+    sugg_dirstamp_t stamp;	/* path watches                      */
     long checked;		/* when this watch was last stat'd   */
     int is_path;
     int present;		/* did the path exist last time      */
@@ -123,7 +128,7 @@ new_watch (const char *key)
   w = &watches[nwatches++];
   w->key = dup_str (key);
   w->value = (char *) 0;
-  w->mtime = 0;
+  memset (&w->stamp, 0, sizeof (w->stamp));
   w->checked = 0;
   w->is_path = 0;
   w->present = 0;
@@ -147,23 +152,21 @@ new_watch (const char *key)
    sitting there unmodified.  Those are reported as UNKNOWN and the
    caller leaves the watch exactly as it found it. */
 static int
-path_stamp (const char *path, long *stamp)
+path_stamp (const char *path, sugg_dirstamp_t *stamp)
 {
-  struct stat st;
-
-  *stamp = 0;
   if (path == 0)
-    return STAMP_UNKNOWN;
-
-  if (stat (path, &st) == 0)
     {
-      /* Size participates so that a rewrite within the same second -
-	 which mtime alone would miss on a coarse filesystem clock -
-	 still registers.  This is a cache, so a missed change costs a
-	 wrong suggestion while a spurious one costs a rebuild. */
-      *stamp = (long) st.st_mtime ^ ((long) st.st_size << 1);
-      return STAMP_PRESENT;
+      memset (stamp, 0, sizeof (*stamp));
+      return STAMP_UNKNOWN;
     }
+
+  /* The whole stamp participates, so that a rewrite within the same
+     second, an mtime put back by tar or touch -d, or a directory
+     re-created under the same name still registers.  This is a cache,
+     so a missed change costs a wrong suggestion while a spurious one
+     costs a rebuild. */
+  if (sugg_dirstamp_take (path, stamp) == 0)
+    return STAMP_PRESENT;
 
   if (errno == ENOENT || errno == ENOTDIR)
     return STAMP_ABSENT;
@@ -253,7 +256,7 @@ sugg_watch_path (const char *path)
 	return -1;
     }
   w->is_path = 1;
-  w->present = (path_stamp (path, &w->mtime) == STAMP_PRESENT);
+  w->present = (path_stamp (path, &w->stamp) == STAMP_PRESENT);
   w->checked = (long) time ((time_t *) 0);
   return 0;
 }
@@ -316,7 +319,8 @@ int
 sugg_changed_path (const char *path)
 {
   watch_t *w;
-  long now, stamp;
+  long now;
+  sugg_dirstamp_t stamp;
   int present, st;
 
   if (incr_up == 0 || path == 0)
@@ -363,10 +367,10 @@ sugg_changed_path (const char *path)
       return 0;
     }
   present = (st == STAMP_PRESENT);
-  if (stamp == w->mtime && present == w->present)
+  if (sugg_dirstamp_equal (&stamp, &w->stamp) && present == w->present)
     return 0;
 
-  w->mtime = stamp;
+  w->stamp = stamp;
   w->present = present;
   stats.changes++;
   return 1;
@@ -635,7 +639,7 @@ sugg_incr_directory_changed (const char *dir)
      next poll re-examines it instead of treating it as vanished. */
   {
     watch_t *w = find_watch (dir);
-    long stamp;
+    sugg_dirstamp_t stamp;
     int st;
 
     if (w)
@@ -643,7 +647,7 @@ sugg_incr_directory_changed (const char *dir)
 	st = path_stamp (dir, &stamp);
 	if (st != STAMP_UNKNOWN)
 	  {
-	    w->mtime = stamp;
+	    w->stamp = stamp;
 	    w->present = (st == STAMP_PRESENT);
 	  }
 	w->checked = (long) time ((time_t *) 0);

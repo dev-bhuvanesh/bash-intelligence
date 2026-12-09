@@ -1,23 +1,34 @@
 /* unit_bench.c -- unit tests, benchmarks and memory accounting for the
-   Bash IntelliSense data modules (matcher, cache, ranking).
+   Bash IntelliSense data modules (matcher, cache, ranking, fuzzy
+   matching and the description tables).
 
-   Compiles the three modules standalone (no readline, no terminal) by
+   Compiles those modules standalone (no readline, no terminal) by
    providing the few symbols they import: the xmalloc family and
    sh_get_env_value.  The xmalloc stubs also keep byte counters so this
    harness doubles as the memory analysis for a 50,000-command $PATH.
 
+   Fixtures live in a private scratch directory: $INTELLISENSE_TEST_TMP
+   when run.sh provides one, a fresh mkdtemp directory otherwise.  Fixed
+   names under /tmp let two runs trample each other and let another user
+   plant a symlink where the suite later runs rm -rf.
+
    Build and run:  see tests/intellisense/run.sh                       */
 
+#include <sys/types.h>
+#include <sys/stat.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "matcher.h"
 #include "cache.h"
 #include "ranking.h"
 #include "fuzzy.h"
 #include "fileicons.h"
+#include "descriptions.h"
 
 /* ---------------- allocation stubs with accounting ---------------- */
 
@@ -85,6 +96,68 @@ sh_get_env_value (const char *name)
 
 static int t_pass = 0, t_fail = 0;
 
+/* The scratch root, and whether this run created it (and so removes it). */
+static char unit_root[1024];
+static int own_root = 0;
+
+/* PATH values handed to the matcher.  They must outlive each lookup, so
+   they are not built in a rotating buffer. */
+static char path_bin1[1100], path_both[2200], path_50k[1100];
+
+/* A path under the scratch root.  Four rotating buffers, so a few can be
+   live in one expression. */
+static const char *
+U (const char *sub)
+{
+  static char buf[4][1100];
+  static int k = 0;
+
+  k = (k + 1) & 3;
+  sprintf (buf[k], "%.1023s/%.60s", unit_root, sub);
+  return buf[k];
+}
+
+static void
+mk_dir (const char *sub)
+{
+  mkdir (U (sub), 0755);
+}
+
+static void
+mk_file (const char *sub, int mode)
+{
+  int fd = open (U (sub), O_WRONLY | O_CREAT | O_TRUNC, mode);
+
+  if (fd >= 0)
+    close (fd);
+  chmod (U (sub), mode);	/* the umask must not decide what is executable */
+}
+
+static void
+setup_root (void)
+{
+  const char *base = getenv ("INTELLISENSE_TEST_TMP");
+
+  if (base && *base && strlen (base) < 1000)
+    {
+      sprintf (unit_root, "%s/unit", base);
+      mkdir (unit_root, 0700);
+    }
+  else
+    {
+      strcpy (unit_root, "/tmp/is_unit.XXXXXX");
+      if (mkdtemp (unit_root) == 0)
+	{
+	  perror ("mkdtemp");
+	  exit (2);
+	}
+      own_root = 1;
+    }
+  sprintf (path_bin1, "%s/bin1", unit_root);
+  sprintf (path_both, "%s/bin1:%s/bin2", unit_root, unit_root);
+  sprintf (path_50k, "%s/bin50k", unit_root);
+}
+
 #define CHECK(name, cond)						\
   do {									\
     if (cond) { t_pass++; printf ("PASS  %s\n", (name)); }		\
@@ -151,13 +224,13 @@ test_matcher_path_rebuild (void)
   int n;
   unsigned int g1, g2;
 
-  system ("rm -rf /tmp/is_unit/bin1 /tmp/is_unit/bin2 && "
-	  "mkdir -p /tmp/is_unit/bin1 /tmp/is_unit/bin2 && "
-	  "touch /tmp/is_unit/bin1/alpha1 /tmp/is_unit/bin2/beta1 && "
-	  "chmod +x /tmp/is_unit/bin1/alpha1 /tmp/is_unit/bin2/beta1 && "
-	  "touch /tmp/is_unit/bin1/notexec");
+  mk_dir ("bin1");
+  mk_dir ("bin2");
+  mk_file ("bin1/alpha1", 0755);
+  mk_file ("bin2/beta1", 0755);
+  mk_file ("bin1/notexec", 0644);
 
-  fake_path = "/tmp/is_unit/bin1";
+  fake_path = path_bin1;
   sugg_matcher_invalidate ();
   n = sugg_matcher_lookup ("alpha", out, 16);
   CHECK ("matcher: $PATH executable indexed", n == 1);
@@ -167,10 +240,43 @@ test_matcher_path_rebuild (void)
   g1 = sugg_matcher_generation ();
 
   /* Changing $PATH must trigger a rebuild on the next lookup. */
-  fake_path = "/tmp/is_unit/bin1:/tmp/is_unit/bin2";
+  fake_path = path_both;
   n = sugg_matcher_lookup ("beta", out, 16);
   g2 = sugg_matcher_generation ();
   CHECK ("matcher: rebuild on $PATH change", n == 1 && g2 != g1);
+  free_vec (out, n);
+
+  /* A program installed into a $PATH directory, $PATH itself unchanged:
+     offered once the per-line revalidation has run. */
+  mk_file ("bin2/gamma1", 0755);
+  n = sugg_matcher_lookup ("gamma", out, 16);
+  free_vec (out, n);
+  CHECK ("matcher: revalidation notices a new program",
+	 sugg_matcher_revalidate () != 0);
+  n = sugg_matcher_lookup ("gamma", out, 16);
+  CHECK ("matcher: and the next lookup offers it", n == 1);
+  free_vec (out, n);
+}
+
+/* Run once the fixtures are older than the racy window (after
+   test_dircache_identity has waited it out). */
+static void
+test_matcher_revalidate_quiet (void)
+{
+  char *out[16];
+  int n;
+
+  fake_path = path_both;
+  sugg_matcher_invalidate ();
+  n = sugg_matcher_lookup ("alpha", out, 16);
+  free_vec (out, n);
+  CHECK ("matcher: revalidating an unchanged $PATH asks for no rebuild",
+	 sugg_matcher_revalidate () == 0 && sugg_matcher_revalidate () == 0);
+  unlink (U ("bin2/gamma1"));
+  CHECK ("matcher: revalidation notices a removed program",
+	 sugg_matcher_revalidate () != 0);
+  n = sugg_matcher_lookup ("gamma", out, 16);
+  CHECK ("matcher: and the next lookup no longer offers it", n == 0);
   free_vec (out, n);
 }
 
@@ -180,13 +286,17 @@ test_dircache (void)
   sugg_dent_t *ents;
   int n, i, hid_seen, vis_after_hid;
 
-  system ("rm -rf /tmp/is_unit/dir && mkdir -p /tmp/is_unit/dir/Zeta "
-	  "/tmp/is_unit/dir/Alpha /tmp/is_unit/dir/.hid && "
-	  "touch /tmp/is_unit/dir/file.txt && "
-	  "ln -sfn Alpha /tmp/is_unit/dir/Link && "
-	  "mkdir -p /tmp/is_unit/dir/Repo/.git");
+  mk_dir ("dir");
+  mk_dir ("dir/Zeta");
+  mk_dir ("dir/Alpha");
+  mk_dir ("dir/.hid");
+  mk_file ("dir/file.txt", 0644);
+  if (symlink ("Alpha", U ("dir/Link")) != 0)
+    perror ("symlink");
+  mk_dir ("dir/Repo");
+  mk_dir ("dir/Repo/.git");
 
-  n = sugg_dircache_get ("/tmp/is_unit/dir", &ents);
+  n = sugg_dircache_get (U ("dir"), &ents);
   CHECK ("dircache: all entries cached (dirs + file)", n == 6);
   {
     int dirs = 0, files = 0;
@@ -220,12 +330,113 @@ test_dircache (void)
       CHECK ("dircache: git repository flagged", ents[i].is_git);
 
   /* mtime invalidation: adding a directory must be noticed. */
-  system ("sleep 1 && mkdir /tmp/is_unit/dir/Newdir");
-  n = sugg_dircache_get ("/tmp/is_unit/dir", &ents);
+  sleep (1);
+  mk_dir ("dir/Newdir");
+  n = sugg_dircache_get (U ("dir"), &ents);
   CHECK ("dircache: refresh on mtime change", n == 7);
 
-  n = sugg_dircache_get ("/tmp/is_unit/absent", &ents);
+  n = sugg_dircache_get (U ("absent"), &ents);
   CHECK ("dircache: missing directory reports -1", n == -1);
+}
+
+/* Set PATH's modification time to exactly WHEN, nanoseconds included. */
+static void
+set_mtime (const char *path, const struct timespec *when)
+{
+  struct timespec ts[2];
+
+  ts[0].tv_sec = 0;
+  ts[0].tv_nsec = UTIME_OMIT;	/* leave atime alone */
+  ts[1] = *when;
+  utimensat (AT_FDCWD, path, ts, 0);
+}
+
+static int
+has_entry (const sugg_dent_t *ents, int n, const char *name)
+{
+  int i;
+
+  for (i = 0; i < n; i++)
+    if (strcmp (ents[i].name, name) == 0)
+      return 1;
+  return 0;
+}
+
+/* A listing belongs to a directory, not to the name it was asked for by,
+   and equal mtimes do not prove nothing changed. */
+static void
+test_dircache_identity (void)
+{
+  sugg_dent_t *ents;
+  struct stat st;
+  struct timespec when;
+  char cwd[4096], old[1100];
+  int n;
+
+  mk_dir ("id");
+  mk_dir ("id/P");
+  mk_dir ("id/P/p1");
+  mk_dir ("id/Q");
+  mk_dir ("id/Q/q1");
+  mk_dir ("id/R");
+  mk_dir ("id/R/r1");
+  mk_dir ("id/C");
+  mk_dir ("id/C/c1");
+  when.tv_sec = time ((time_t *)0) - 100;
+  when.tv_nsec = 0;
+  set_mtime (U ("id/P"), &when);
+  set_mtime (U ("id/Q"), &when);
+
+  /* A listing read within two seconds of a change is re-read on the
+     next lookup regardless (see cache.c), which would hide everything
+     below.  Let the fixtures age past that first. */
+  sleep (3);
+
+  if (getcwd (cwd, sizeof (cwd)) == 0)
+    cwd[0] = '\0';
+  if (chdir (U ("id/P")) != 0)
+    perror ("chdir");
+  n = sugg_dircache_get (".", &ents);
+  CHECK ("dircache: \".\" lists the current directory",
+	 n == 1 && has_entry (ents, n, "p1"));
+  if (chdir (U ("id/Q")) != 0)
+    perror ("chdir");
+  n = sugg_dircache_get (".", &ents);
+  CHECK ("dircache: \".\" after a cd lists the new directory, "
+	 "though both share an mtime",
+	 n == 1 && has_entry (ents, n, "q1"));
+  if (cwd[0] && chdir (cwd) != 0)
+    perror ("chdir");
+
+  n = sugg_dircache_get (U ("id/R"), &ents);
+  CHECK ("dircache: a directory is listed", n == 1);
+  stat (U ("id/R"), &st);
+  when.tv_sec = st.st_mtime;
+  when.tv_nsec = st.st_mtim.tv_nsec;
+  strcpy (old, U ("id/R.old"));
+  rename (U ("id/R"), old);
+  mk_dir ("id/R");
+  mk_dir ("id/R/r2");
+  set_mtime (U ("id/R"), &when);
+  n = sugg_dircache_get (U ("id/R"), &ents);
+  CHECK ("dircache: a directory re-created under the same name and mtime "
+	 "is re-read",
+	 n == 1 && has_entry (ents, n, "r2"));
+
+  n = sugg_dircache_get (U ("id/C"), &ents);
+  stat (U ("id/C"), &st);
+  when.tv_sec = st.st_mtime;
+  when.tv_nsec = st.st_mtim.tv_nsec;
+  mk_dir ("id/C/c2");
+  set_mtime (U ("id/C"), &when);	/* as tar or touch -d would */
+  n = sugg_dircache_get (U ("id/C"), &ents);
+  CHECK ("dircache: a change hidden by restoring the mtime is still seen",
+	 n == 2 && has_entry (ents, n, "c2"));
+
+  mk_dir ("id/C/c3");			/* within the same second as the read */
+  n = sugg_dircache_get (U ("id/C"), &ents);
+  CHECK ("dircache: an entry added right after a read is seen",
+	 n == 3 && has_entry (ents, n, "c3"));
 }
 
 static void
@@ -372,23 +583,22 @@ bench_50k (void)
   double t0, t1, per;
   size_t before;
   int i, r, n, total;
-  FILE *f;
+  char name[32];
 
   printf ("\n-- benchmark: trie over a 50,000-executable $PATH --\n");
 
-  /* Build the synthetic bin directory once. */
-  f = fopen ("/tmp/is_unit/mk50k.sh", "w");
-  fputs ("#!/bin/sh\n"
-	 "d=/tmp/is_unit/bin50k\n"
-	 "[ -f $d/cmd049999 ] && exit 0\n"
-	 "rm -rf $d; mkdir -p $d; cd $d\n"
-	 "i=0; while [ $i -lt 50000 ]; do : > cmd0$i; i=$((i+1)); done\n"
-	 "chmod +x cmd0*\n", f);
-  fclose (f);
-  system ("sh /tmp/is_unit/mk50k.sh");
+  /* The synthetic bin directory: written directly rather than through a
+     shell loop, which took long enough that it used to be kept between
+     runs in a fixed /tmp location. */
+  mk_dir ("bin50k");
+  for (i = 0; i < 50000; i++)
+    {
+      sprintf (name, "bin50k/cmd0%d", i);
+      mk_file (name, 0755);
+    }
 
   before = mem_live;
-  fake_path = "/tmp/is_unit/bin50k";
+  fake_path = path_50k;
   sugg_matcher_invalidate ();
 
   t0 = now_ns ();
@@ -422,10 +632,13 @@ bench_50k (void)
   {
     sugg_dent_t *ents;
 
-    sugg_dircache_get ("/tmp/is_unit/dir", &ents);
+    char dir[1100];
+
+    strcpy (dir, U ("dir"));
+    sugg_dircache_get (dir, &ents);
     t0 = now_ns ();
     for (r = 0; r < 100000; r++)
-      sugg_dircache_get ("/tmp/is_unit/dir", &ents);
+      sugg_dircache_get (dir, &ents);
     t1 = now_ns ();
     per = (t1 - t0) / 100000.0;
     printf ("directory cache hit: %.0f ns per query "
@@ -454,11 +667,14 @@ bench_50k (void)
 int
 main (void)
 {
-  system ("mkdir -p /tmp/is_unit");
+  setup_root ();
+  printf ("scratch directory: %s\n", unit_root);
 
   test_matcher_basic ();
   test_matcher_path_rebuild ();
   test_dircache ();
+  test_dircache_identity ();
+  test_matcher_revalidate_quiet ();
   test_lru ();
   test_fileicons ();
   test_ranking ();
@@ -469,5 +685,14 @@ main (void)
   printf ("\n%d passed, %d failed\n", t_pass, t_fail);
   printf ("memory at exit: %.2f MiB live, peak %.2f MiB\n",
 	  mem_live / 1048576.0, mem_peak / 1048576.0);
+  if (own_root)
+    {
+      /* The root came from mkdtemp, so its name is safe to hand to rm. */
+      char cmd[1200];
+
+      sprintf (cmd, "rm -rf '%s'", unit_root);
+      if (system (cmd) != 0)
+	printf ("could not remove %s\n", unit_root);
+    }
   return t_fail ? 1 : 0;
 }

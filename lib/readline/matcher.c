@@ -28,6 +28,7 @@
 #include <sys/stat.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <dirent.h>
 
 #if defined (HAVE_UNISTD_H)
@@ -42,6 +43,7 @@
 #include "rldefs.h"
 #include "rlshell.h"
 #include "xmalloc.h"
+#include "dirstamp.h"
 #include "matcher.h"
 
 /* Upper bound on the number of names inserted into the trie; protects
@@ -94,6 +96,22 @@ static unsigned int trie_generation = 0;
 static int trie_dirty = 1;		/* rebuild needed */
 static char *trie_path_copy = 0;	/* $PATH value the trie was built from */
 static extra_name_t *extra_names = 0;
+
+/* The $PATH directories the trie was built from, as they were then, so
+   that sugg_matcher_revalidate can tell whether a program was installed
+   or removed since.  Without them only a change to the value of $PATH
+   caused a rebuild, and a program installed from this very shell was
+   not offered until the next session. */
+typedef struct path_dir
+{
+  char *dir;				/* the $PATH element; "" means "." */
+  sugg_dirstamp_t stamp;
+}
+path_dir_t;
+
+static path_dir_t *path_dirs = 0;
+static int path_ndirs = 0, path_cap = 0;
+static int path_racy = 0;		/* one changed too close to the build */
 
 /* ---------------------------------------------------------------- */
 /*		     Node allocation and teardown		    */
@@ -245,16 +263,51 @@ trie_scan_dir (const char *dir)
   closedir (d);
 }
 
+static void
+path_dirs_clear (void)
+{
+  int i;
+
+  for (i = 0; i < path_ndirs; i++)
+    xfree (path_dirs[i].dir);
+  path_ndirs = 0;
+  path_racy = 0;
+}
+
+/* Remember DIR, a $PATH element about to be scanned, as it is now.  The
+   stamp is taken before the scan, so a change made during it shows up
+   as a difference later rather than being lost. */
+static void
+path_dirs_add (const char *dir, time_t now)
+{
+  path_dir_t *pd;
+
+  if (path_ndirs == path_cap)
+    {
+      path_cap = path_cap ? path_cap * 2 : 16;
+      path_dirs = (path_dir_t *)xrealloc (path_dirs,
+					  path_cap * sizeof (path_dir_t));
+    }
+  pd = &path_dirs[path_ndirs++];
+  pd->dir = savestring (dir);
+  sugg_dirstamp_take (*dir ? dir : ".", &pd->stamp);
+  if (sugg_dirstamp_racy (&pd->stamp, now))
+    path_racy = 1;
+}
+
 /* (Re)build the trie from the current $PATH plus the registered extra
-   names.  This is the only place that touches the filesystem; ordinary
-   keystroke lookups never do. */
+   names.  This is the only place that reads the $PATH directories;
+   ordinary keystroke lookups never do. */
 static void
 trie_build (void)
 {
   char *path, *copy, *p, *q;
   extra_name_t *en;
+  time_t now;
 
   trie_free_all ();
+  path_dirs_clear ();
+  now = time ((time_t *)0);
 
   path = sh_get_env_value ("PATH");
   if (path == 0)
@@ -271,6 +324,7 @@ trie_build (void)
 	*q++ = '\0';
       else
 	q = p + strlen (p);
+      path_dirs_add (p, now);
       trie_scan_dir (p);
     }
   xfree (copy);
@@ -496,4 +550,28 @@ void
 sugg_matcher_invalidate (void)
 {
   trie_dirty = 1;
+}
+
+/* Public: see matcher.h. */
+int
+sugg_matcher_revalidate (void)
+{
+  sugg_dirstamp_t now;
+  int i;
+
+  if (trie_root == 0 || trie_dirty)
+    return 0;			/* the next lookup builds it anyway */
+  for (i = 0; i < path_ndirs; i++)
+    {
+      if (path_racy == 0)
+	{
+	  sugg_dirstamp_take (*path_dirs[i].dir ? path_dirs[i].dir : ".",
+			      &now);
+	  if (sugg_dirstamp_equal (&now, &path_dirs[i].stamp))
+	    continue;
+	}
+      trie_dirty = 1;
+      return 1;
+    }
+  return 0;
 }

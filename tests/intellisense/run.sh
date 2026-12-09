@@ -37,7 +37,7 @@ CACHE_SRC="lib/readline/suggcache.c"
 INDEX_SRC="lib/readline/prefixidx.c $CACHE_SRC"
 PCACHE_SRC="lib/readline/pcache.c"
 EFFIC_SRC="lib/readline/lazydesc.c lib/readline/resultwin.c"
-INCR_SRC="lib/readline/incremental.c"
+INCR_SRC="lib/readline/incremental.c lib/readline/dirstamp.c"
 
 CC_TEST="cc -O2 -DHAVE_CONFIG_H -I. -Ilib/readline"
 
@@ -110,7 +110,8 @@ cc -O2 -DHAVE_CONFIG_H -I"$top" -I"$top/lib/readline" \
    "$top/lib/readline/ranking.c" \
    "$top/lib/readline/fileicons.c" \
    "$top/lib/readline/descriptions.c" \
-   "$top/lib/readline/fuzzy.c"
+   "$top/lib/readline/fuzzy.c" \
+   "$top/lib/readline/dirstamp.c"
 /tmp/is_unit_bench
 
 echo

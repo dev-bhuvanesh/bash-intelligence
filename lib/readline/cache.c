@@ -28,6 +28,7 @@
 #include <sys/stat.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <dirent.h>
 
 #if defined (HAVE_UNISTD_H)
@@ -41,6 +42,7 @@
 
 #include "rldefs.h"
 #include "xmalloc.h"
+#include "dirstamp.h"
 #include "cache.h"
 
 /* ---------------------------------------------------------------- */
@@ -48,14 +50,19 @@
 /* ---------------------------------------------------------------- */
 
 #define DIRCACHE_SLOTS	16	/* directories cached simultaneously */
-#define DIRCACHE_MAX	4096	/* max subdirectories kept per directory */
+#define DIRCACHE_MAX	4096	/* max entries kept per directory */
 #define GIT_PROBE_MAX	128	/* probe .git for at most this many entries */
 
+/* A slot belongs to a directory, not to a name (see dirstamp.h).  It
+   used to be found by the path string and trusted while the mtime matched
+   to the second, so "." after a cd, or a directory removed and re-created
+   under the same name, was served the other directory's listing whenever
+   the two happened to share a modification second. */
 typedef struct dircache_slot
 {
-  char *path;			/* directory path; NULL when slot empty */
-  time_t mtime;			/* directory mtime at load time */
-  dev_t dev;			/* device of the directory itself */
+  char *path;			/* path it was last loaded from; NULL when empty */
+  sugg_dirstamp_t stamp;	/* the directory when it was loaded */
+  int racy;			/* loaded too close to a change to trust */
   unsigned int lru;		/* last-use tick for replacement */
   sugg_dent_t *ents;
   int count;
@@ -200,11 +207,24 @@ slot_load (dircache_slot_t *s, const char *path, const struct stat *dstp)
   slot_free_entries (s);
   xfree (s->path);
   s->path = savestring (path);
-  s->mtime = dstp->st_mtime;
-  s->dev = dstp->st_dev;
+  sugg_dirstamp_from_stat (dstp, &s->stamp);
+  s->racy = sugg_dirstamp_racy (&s->stamp, time ((time_t *)0));
   s->ents = v;
   s->count = n;
   return 0;
+}
+
+/* Nonzero when S's listing still describes the directory whose stat is
+   ST.  Only called for the slot whose identity matches. */
+static int
+slot_fresh (const dircache_slot_t *s, const struct stat *st)
+{
+  sugg_dirstamp_t now;
+
+  if (s->racy)
+    return 0;
+  sugg_dirstamp_from_stat (st, &now);
+  return sugg_dirstamp_equal (&s->stamp, &now);
 }
 
 /* Public: get the (possibly cached) listing of DIR. */
@@ -220,14 +240,14 @@ sugg_dircache_get (const char *dir, sugg_dent_t **ents)
   if (stat (dir, &st) != 0 || S_ISDIR (st.st_mode) == 0)
     return -1;
 
-  /* Cache hit: same path and unchanged mtime. */
+  /* Cache hit: the same directory, its stamps unchanged. */
   victim = &dslots[0];
   for (i = 0; i < DIRCACHE_SLOTS; i++)
     {
       s = &dslots[i];
-      if (s->path && strcmp (s->path, dir) == 0)
+      if (s->path && s->stamp.dev == st.st_dev && s->stamp.ino == st.st_ino)
 	{
-	  if (s->mtime != st.st_mtime && slot_load (s, dir, &st) != 0)
+	  if (slot_fresh (s, &st) == 0 && slot_load (s, dir, &st) != 0)
 	    return -1;
 	  s->lru = ++dclock;
 	  *ents = s->ents;
