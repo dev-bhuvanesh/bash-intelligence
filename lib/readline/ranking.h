@@ -53,7 +53,14 @@ extern int sugg_rank_lines (const char *prefix, int plen,
      1. exact match with PREFIX first,
      2. higher use frequency,
      3. more recent use,
-     4. ascending byte order.  */
+     4. the curated popularity tier (sugg_cmd_popularity),
+     5. ascending byte order.  */
 extern void sugg_rank_sort (char **names, int n, const char *prefix);
+
+/* How many names and lines the session tables hold.  Bounded: past a
+   fixed limit the one-off and least recently used entries are dropped,
+   so a long-lived shell neither grows without end nor pays per keystroke
+   for its whole past. */
+extern unsigned int sugg_rank_count (void);
 
 #endif /* _SUGG_RANKING_H_ */

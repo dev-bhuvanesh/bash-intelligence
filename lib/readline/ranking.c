@@ -38,7 +38,7 @@
 #include "descriptions.h"
 
 /* Open-addressed hash table mapping command/directory name to its use
-   statistics.  The table only ever grows; entries are tiny. */
+   statistics, and whole command lines to theirs (see line_key). */
 typedef struct rank_ent
 {
   char *name;			/* NULL means empty slot */
@@ -48,6 +48,14 @@ typedef struct rank_ent
 rank_ent_t;
 
 #define SUGG_RANK_LINES_MAX	256	/* promoted lines examined per query */
+
+/* Names and lines remembered per session.  The table used to grow for as
+   long as the shell ran: every distinct command line executed added an
+   entry of up to a kilobyte, and sugg_rank_lines walks the whole table
+   on every keystroke of a command word, so a long-lived shell paid for
+   its whole past on each key.  Past this many, the less valuable half is
+   forgotten (see rank_prune). */
+#define SUGG_RANK_MAX_ENTRIES	4096
 
 static rank_ent_t *rank_tab = 0;
 static unsigned int rank_size = 0;	/* always a power of two */
@@ -92,6 +100,59 @@ rank_grow (unsigned int newsize)
   rank_size = newsize;
 }
 
+/* Survivors first: anything used more than once before one-offs, then
+   the more recently used. */
+static int
+prune_cmp (const void *va, const void *vb)
+{
+  const rank_ent_t *a = (const rank_ent_t *)va;
+  const rank_ent_t *b = (const rank_ent_t *)vb;
+  int ra = a->freq > 1, rb = b->freq > 1;
+
+  if (ra != rb)
+    return rb - ra;
+  if (a->tick != b->tick)
+    return (b->tick > a->tick) ? 1 : -1;
+  return 0;
+}
+
+/* Forget the less valuable half of the table: one-off names and lines
+   before repeated ones, the least recently used first within each.  The
+   cost is a sort of the table once every SUGG_RANK_MAX_ENTRIES / 2 new
+   entries, not a scan per keystroke. */
+static void
+rank_prune (void)
+{
+  rank_ent_t *all;
+  unsigned int i, n, keep, size;
+
+  all = (rank_ent_t *)xmalloc (rank_count * sizeof (rank_ent_t));
+  for (i = n = 0; i < rank_size; i++)
+    if (rank_tab[i].name)
+      all[n++] = rank_tab[i];
+  qsort (all, (size_t)n, sizeof (rank_ent_t), prune_cmp);
+  keep = SUGG_RANK_MAX_ENTRIES / 2;
+  for (i = keep; i < n; i++)
+    xfree (all[i].name);
+  if (n > keep)
+    n = keep;
+
+  /* Rehash the survivors into an emptied table of the same size. */
+  size = rank_size;
+  memset (rank_tab, 0, size * sizeof (rank_ent_t));
+  rank_count = 0;
+  for (i = 0; i < n; i++)
+    {
+      unsigned int j = rank_hash (all[i].name) & (size - 1);
+
+      while (rank_tab[j].name)
+	j = (j + 1) & (size - 1);
+      rank_tab[j] = all[i];
+      rank_count++;
+    }
+  xfree (all);
+}
+
 /* Find the slot for NAME, optionally creating it. */
 static rank_ent_t *
 rank_find (const char *name, int create)
@@ -103,6 +164,12 @@ rank_find (const char *name, int create)
       if (create == 0)
 	return 0;
       rank_grow (256);
+    }
+  else if (create && rank_count >= SUGG_RANK_MAX_ENTRIES)
+    {
+      /* Only when NAME is new: a known name keeps its slot as it is. */
+      if (rank_find (name, 0) == 0)
+	rank_prune ();
     }
   else if (create && rank_count * 4 >= rank_size * 3)
     rank_grow (rank_size * 2);
@@ -316,6 +383,14 @@ rank_cmp (const void *va, const void *vb)
 
   /* 5. Alphabetical. */
   return strcmp (a, b);
+}
+
+/* Public: how many names and lines are remembered; bounded by
+   SUGG_RANK_MAX_ENTRIES. */
+unsigned int
+sugg_rank_count (void)
+{
+  return rank_count;
 }
 
 /* Public: sort NAMES by the ranking policy. */

@@ -384,7 +384,7 @@ suggestion.o: ${BUILD_DIR}/config.h
 suggestion.o: descriptions.h
 matcher.o: matcher.c matcher.h dirstamp.h rlshell.h xmalloc.h ${BUILD_DIR}/config.h
 cache.o: cache.c cache.h dirstamp.h posixstat.h posixdir.h xmalloc.h ${BUILD_DIR}/config.h
-ranking.o: ranking.c ranking.h xmalloc.h ${BUILD_DIR}/config.h
+ranking.o: ranking.c ranking.h descriptions.h xmalloc.h ${BUILD_DIR}/config.h
 dirstamp.o: dirstamp.c dirstamp.h ${BUILD_DIR}/config.h
 popup.o: popup.c popup.h suggestion.h readline.h posixselect.h xmalloc.h
 popup.o: ${BUILD_DIR}/config.h

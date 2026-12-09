@@ -512,6 +512,40 @@ test_ranking (void)
 	 strcmp (v[2], "git-shell") == 0 && strcmp (v[3], "gio") == 0);
 }
 
+/* A long-lived shell runs thousands of distinct lines; the session table
+   must stay bounded, and what it forgets first is what matters least. */
+static void
+test_ranking_bounded (void)
+{
+  char name[64];
+  unsigned int f, tk, most;
+  size_t before;
+  int i;
+
+  sugg_rank_note_use ("zzkeep");
+  sugg_rank_note_use ("zzkeep");
+  sugg_rank_note_use ("zzkeep");
+  sugg_rank_note_use ("zzonce_early");
+  before = mem_live;
+  most = 0;
+  for (i = 0; i < 20000; i++)
+    {
+      sprintf (name, "zzline %d", i);
+      sugg_rank_note_line (name);
+      if (sugg_rank_count () > most)
+	most = sugg_rank_count ();
+    }
+  CHECK ("ranking: the session table stays bounded", most <= 4096);
+  CHECK ("ranking: memory stays bounded",
+	 mem_live - before < 1024 * 1024);
+  sugg_rank_stats ("zzkeep", &f, &tk);
+  CHECK ("ranking: a repeatedly used name survives pruning", f == 3);
+  sugg_rank_stats ("zzonce_early", &f, &tk);
+  CHECK ("ranking: an old one-off is forgotten first", f == 0);
+  CHECK ("ranking: the newest line is remembered",
+	 sugg_rank_line_uses ("zzline 19999") == 1);
+}
+
 /* ---------------------- fuzzy distance --------------------------- */
 
 #define FD(a, b) sugg_fuzzy_distance ((a), (int)strlen (a), \
@@ -678,6 +712,7 @@ main (void)
   test_lru ();
   test_fileicons ();
   test_ranking ();
+  test_ranking_bounded ();
   test_fuzzy_distance ();
   test_fuzzy_lookup ();
   bench_50k ();
