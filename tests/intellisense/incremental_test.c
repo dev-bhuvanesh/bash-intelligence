@@ -276,6 +276,21 @@ test_detection (void)
       }
     CHECK ("detect: the watch table stops at its bound",
 	   sugg_watch_count () == SUGG_WATCH_MAX);
+
+    /* And a source it has no room for is reported as changed every
+       time.  It used to be reported as unchanged every time, so
+       whatever was derived from it was never refreshed again. */
+    CHECK ("detect: a source the full table cannot hold is never "
+	   "reported unchanged",
+	   sugg_changed_string ("late", "one") == 1
+	   && sugg_changed_string ("late", "one") == 1
+	   && sugg_changed_path (scratch) == 1
+	   && sugg_changed_path (scratch) == 1);
+    CHECK ("detect: and is still not watched",
+	   sugg_watch_count () == SUGG_WATCH_MAX);
+    CHECK ("detect: a key that can never be watched is changed too",
+	   sugg_changed_string ("", "v") == 1);
+    sugg_unwatch_all ();
   }
 
   /* Nothing is detected when the module is down, and nothing breaks. */
@@ -526,6 +541,62 @@ test_sync (void)
   CHECK ("sync: no memory leaked", mem_live == 0);
 }
 
+/* A rescan owns only what its provider put there.  This used to sync
+   against every record in the database, so a $PATH rescan deleted the
+   builtins and reserved words the shell had registered. */
+static void
+test_sync_origins (void)
+{
+  static const char *path1[] = { "cat", "cd", "ls" };
+  static const char *path2[] = { "ls" };
+  const sugg_entry_t *e;
+
+  printf ("\n-- a rescan touches only its own provider's records --\n");
+
+  setup ();
+  sugg_cmddb_add ("cd", "Change directory", SUGG_ORIGIN_REGISTERED, 0);
+  sugg_cmddb_add ("if", "Run commands conditionally",
+		  SUGG_ORIGIN_REGISTERED, 0);
+  sugg_cmddb_add ("ls", "List directory contents", SUGG_ORIGIN_CURATED, 0);
+  sugg_cmdindex_build ();
+
+  CHECK ("origins: only the name nobody held is added",
+	 sugg_incr_sync_commands (path1, 3, SUGG_ORIGIN_PATH) == 1
+	 && sugg_cmddb_count () == 4);
+  e = sugg_cmddb_lookup ("cat");
+  CHECK ("origins: and it is recorded as the rescan's own",
+	 e != 0 && e->origin == SUGG_ORIGIN_PATH);
+  e = sugg_cmddb_lookup ("cd");
+  CHECK ("origins: a name the shell registered is not taken over",
+	 e != 0 && e->origin == SUGG_ORIGIN_REGISTERED
+	 && e->desc && strcmp (e->desc, "Change directory") == 0);
+  e = sugg_cmddb_lookup ("ls");
+  CHECK ("origins: nor is a curated one, description and all",
+	 e != 0 && e->origin == SUGG_ORIGIN_CURATED
+	 && e->desc && strcmp (e->desc, "List directory contents") == 0);
+
+  CHECK ("origins: a rescan that lost names removes only its own",
+	 sugg_incr_sync_commands (path2, 1, SUGG_ORIGIN_PATH) == 1
+	 && !sugg_cmddb_contains ("cat"));
+  CHECK ("origins: the shell's records survive a rescan without them",
+	 sugg_cmddb_contains ("cd") && sugg_cmddb_contains ("if"));
+  CHECK ("origins: so does the curated one",
+	 sugg_cmddb_contains ("ls"));
+  CHECK ("origins: even a rescan of nothing leaves them",
+	 sugg_incr_sync_commands (0, 0, SUGG_ORIGIN_PATH) == 0
+	 && sugg_cmddb_count () == 3);
+  CHECK ("origins: and the index agrees throughout",
+	 sugg_incr_verify_all () == SUGG_INCR_OK);
+  CHECK ("origins: an origin out of range is refused",
+	 sugg_incr_sync_commands (path2, 1, SUGG_ORIGIN_UNKNOWN)
+	 == SUGG_INCR_ERR
+	 && sugg_incr_sync_commands (path2, 1, SUGG_ORIGIN_MAX)
+	 == SUGG_INCR_ERR);
+
+  teardown ();
+  CHECK ("origins: no memory leaked", mem_live == 0);
+}
+
 /* ---------------- 5. consistency ---------------------------------- */
 
 static void
@@ -729,7 +800,7 @@ test_failure_isolation (void)
   CHECK ("isolate: with no database, an update fails rather than crashes",
 	 sugg_incr_command_add ("x", "y", 0, 0) == SUGG_INCR_ERR);
   CHECK ("isolate: and a sync declines",
-	 sugg_incr_sync_commands (0, 0, 0) == SUGG_INCR_ERR);
+	 sugg_incr_sync_commands (0, 0, SUGG_ORIGIN_PATH) == SUGG_INCR_ERR);
 
   /* Database but no cache and no index: updates must still work. */
   sugg_cmddb_init ();
@@ -749,7 +820,7 @@ test_failure_isolation (void)
 	 && sugg_incr_option_add (0, "-x", "d", 0, 0) == SUGG_INCR_ERR
 	 && sugg_incr_option_add ("c", 0, "d", 0, 0) == SUGG_INCR_ERR
 	 && sugg_incr_directory_changed (0) == SUGG_INCR_ERR
-	 && sugg_incr_sync_commands (0, -1, 0) == SUGG_INCR_ERR);
+	 && sugg_incr_sync_commands (0, -1, SUGG_ORIGIN_PATH) == SUGG_INCR_ERR);
 
   /* Removing something that was never there is not an error. */
   CHECK ("isolate: removing an absent record is harmless",
@@ -1176,6 +1247,7 @@ main (void)
   test_targeted_cache ();
   test_index_updates ();
   test_sync ();
+  test_sync_origins ();
   test_consistency ();
   test_scoped ();
   test_failure_isolation ();

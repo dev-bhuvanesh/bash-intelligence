@@ -300,9 +300,11 @@ sugg_changed_string (const char *key, const char *value)
     {
       /* First sight of this source.  Recording it counts as a change,
 	 because whatever was derived from it was derived before anyone
-	 was watching. */
-      if (sugg_watch_string (key, v) != 0)
-	return 0;
+	 was watching.  So does failing to record it: a source that
+	 cannot be watched cannot be said to be unchanged, and answering
+	 "unchanged" meant whatever was derived from it was never
+	 refreshed again. */
+      sugg_watch_string (key, v);
       stats.changes++;
       return 1;
     }
@@ -329,8 +331,8 @@ sugg_changed_path (const char *path)
   w = find_watch (path);
   if (w == 0)
     {
-      if (sugg_watch_path (path) != 0)
-	return 0;
+      /* As for a string: first sight, or no room to watch, is a change. */
+      sugg_watch_path (path);
       stats.changes++;
       return 1;
     }
@@ -679,6 +681,27 @@ collect_name (const sugg_entry_t *e, void *arg)
   return 0;
 }
 
+/* A rescan's view of the database is only the records its own provider
+   put there.  Seeing everything, a $PATH rescan found the builtins and
+   reserved words the shell had registered - "cd", "if" - missing from
+   its list and deleted them. */
+typedef struct originlist
+  {
+    namelist_t *l;
+    int origin;
+  }
+originlist_t;
+
+static int
+collect_origin (const sugg_entry_t *e, void *arg)
+{
+  originlist_t *o = (originlist_t *) arg;
+
+  if ((int) e->origin != o->origin)
+    return 0;
+  return collect_name (e, o->l);
+}
+
 static void
 free_namelist (namelist_t *l)
 {
@@ -701,12 +724,15 @@ int
 sugg_incr_sync_commands (const char *const *names, int n, int origin)
 {
   namelist_t have;
+  originlist_t mine;
   const char **want;
   int i, j, nwant = 0, changed = 0;
 
   if (incr_up == 0)
     return SUGG_INCR_DISABLED;
   if (n < 0 || (n > 0 && names == 0))
+    return SUGG_INCR_ERR;
+  if (origin <= SUGG_ORIGIN_UNKNOWN || origin >= SUGG_ORIGIN_MAX)
     return SUGG_INCR_ERR;
   if (sugg_cmddb_ready () == 0)
     return SUGG_INCR_ERR;
@@ -717,7 +743,9 @@ sugg_incr_sync_commands (const char *const *names, int n, int origin)
      had changed. */
   have.v = 0;
   have.n = have.cap = 0;
-  sugg_cmddb_walk (collect_name, &have);
+  mine.l = &have;
+  mine.origin = origin;
+  sugg_cmddb_walk (collect_origin, &mine);
   if (have.n > 1)
     qsort (have.v, (size_t) have.n, sizeof (char *), cmp_str);
 
@@ -761,8 +789,13 @@ sugg_incr_sync_commands (const char *const *names, int n, int origin)
 	}
       else
 	{
-	  if (sugg_incr_command_add (want[j], (const char *) 0, origin,
-				     SUGG_PRIORITY_DEFAULT) >= 0)
+	  /* New to this provider.  If another provider already holds the
+	     name its record stands: a $PATH copy of "cd" must not replace
+	     the shell's own, and a bare $PATH record must not replace a
+	     curated one that carries a description. */
+	  if (sugg_cmddb_lookup (want[j]) == 0
+	      && sugg_incr_command_add (want[j], (const char *) 0, origin,
+					SUGG_PRIORITY_DEFAULT) >= 0)
 	    changed++;
 	  j++;
 	}

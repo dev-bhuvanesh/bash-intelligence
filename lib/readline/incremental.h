@@ -123,8 +123,9 @@ extern int sugg_incr_ready (void);
    reuse the previous answer rather than repeating it. */
 
 /* Remember VALUE under KEY.  Returns 0, or -1 when the table is full,
-   which is a "cannot detect" and not an error the caller must
-   handle. */
+   which is a "cannot detect" and not an error the caller must handle:
+   the sugg_changed_* functions below report such a source as changed
+   on every call. */
 extern int sugg_watch_string (const char *key, const char *value);
 
 /* Watch a directory or file's modification time.  Records the current
@@ -140,7 +141,9 @@ extern void sugg_unwatch_all (void);
    has, and the stored stamp is updated so the same change is not
    reported twice.  A source that is not watched is reported as
    changed once and then watched, so a caller need not register
-   first. */
+   first.  A source that cannot be watched - the table is full, or the
+   key is unusable - is reported as changed every time: "cannot tell"
+   must cost a rebuild, never a stale answer kept for ever. */
 extern int sugg_changed_string (const char *key, const char *value);
 extern int sugg_changed_path (const char *path);
 
@@ -186,11 +189,15 @@ extern int sugg_incr_options_changed (const char *cmd);
    other. */
 extern int sugg_incr_directory_changed (const char *dir);
 
-/* Bring the command database into line with NAMES, applying only the
-   differences: names present here but not in the database are added,
-   names in the database but not here are removed, and everything in
-   both is left untouched.  Returns the number of records changed, or a
-   negative code.
+/* Bring one provider's share of the command database into line with
+   NAMES, applying only the differences: names here that the database
+   does not hold at all are added under ORIGIN, records of ORIGIN that
+   are not here are removed, and everything in both is left untouched.
+   Records any other provider put there are never touched, even under a
+   name that also appears here: a $PATH rescan neither deletes nor
+   replaces the "cd" the shell registered.  Returns the number of
+   records changed, or a negative code (including for an ORIGIN out of
+   range).
 
    This is the shape a rescan takes - a provider produces the current
    list and hands it over, rather than the database being emptied and
