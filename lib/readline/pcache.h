@@ -64,7 +64,7 @@
 #define SUGG_PCACHE_ERR		(-1)	/* bad argument or unusable path  */
 #define SUGG_PCACHE_DISABLED	(-2)	/* not initialized, or turned off */
 #define SUGG_PCACHE_MISSING	(-3)	/* no such shard                  */
-#define SUGG_PCACHE_STALE	(-4)	/* failed validation; file removed */
+#define SUGG_PCACHE_STALE	(-4)	/* failed validation (see read)   */
 #define SUGG_PCACHE_TOO_LARGE	(-5)	/* over a bound; not written       */
 
 /* Bounds.  Disk is not free and this is a cache, not an archive. */
@@ -72,6 +72,10 @@
 #define SUGG_PCACHE_MAX_RECORDS		20000
 #define SUGG_PCACHE_MAX_SHARDS		512
 #define SUGG_PCACHE_MAX_SCOPE		64
+
+/* Command shards hold a whole command list each, one per $PATH, so
+   only the most recently written few are kept. */
+#define SUGG_PCACHE_MAX_COMMAND_SHARDS	4
 
 /* A scope becomes part of a filename, so it is restricted to a safe
    character set - letters, digits, '.', '_', '-' - and may not begin
@@ -91,6 +95,9 @@ typedef struct sugg_pcache_stats
     unsigned long pruned;	/* removed to stay within bounds */
     unsigned long records_in;	/* entries loaded from disk     */
     unsigned long records_out;	/* entries written to disk      */
+    unsigned long records_skipped; /* left out of a write: a field
+				   too long to read back, or a
+				   control byte                 */
   }
 sugg_pcache_stats_t;
 
@@ -98,7 +105,13 @@ sugg_pcache_stats_t;
    the default ($XDG_CACHE_HOME or ~/.cache, plus "bash-intellisense").
    Performs no I/O: the directory is created lazily by the first write.
    Returns 0, or -1 when no usable location could be determined, after
-   which every call below is a no-op. */
+   which every call below is a no-op.
+
+   The directory is used only while it is a real directory - not a link
+   to one - owned by this user and writable by nobody else.  Otherwise
+   every write fails and every read misses, which is "not cached"; the
+   layer never writes into, reads from or deletes in a directory that
+   another user could have prepared. */
 extern int sugg_pcache_init (const char *dir);
 
 /* Release the layer.  Writes nothing; on-disk data is left in place,
@@ -128,7 +141,15 @@ extern void sugg_pcache_set_enabled (int on);
    directory and is then renamed over the target.  rename(2) is atomic
    within a directory, so a reader sees either the previous shard or the
    new one - an interrupted write cannot leave a half-written file for
-   the next start to trip over.
+   the next start to trip over.  The temporary has a name of its own,
+   created exclusively, so a link planted in the directory is never
+   followed and two shells saving at once cannot interleave; the later
+   rename wins, whole.  (A lost write costs a rebuild, which a cache can
+   afford: nothing here is the source of truth.)
+
+   A record whose fields could not be read back exactly - one too long,
+   or holding a control byte - is left out, and counted in
+   records_skipped.
 
    Durability across a power loss is a separate question and is not
    promised: the data is fsync'd where that is available, but a cache
@@ -143,9 +164,14 @@ extern int sugg_pcache_write (int kind, const char *scope,
    entries owned by the caller - release it with
    sugg_pcache_free_items.
 
-   A shard that fails validation is deleted before returning
-   SUGG_PCACHE_STALE, so a cache that has gone bad repairs itself on
-   first use instead of being re-examined on every start. */
+   A shard that fails validation returns SUGG_PCACHE_STALE.  If it is
+   corrupt - damaged, or holding anything this writer would not have
+   written - it is deleted first, so a cache that has gone bad repairs
+   itself on first use instead of being re-examined on every start, and
+   none of its records is loaded: there is no partial load.  An intact
+   shard that is merely not for this caller - another source, another
+   modification time, another schema version - is left for whoever
+   wrote it. */
 extern int sugg_pcache_read (int kind, const char *scope,
 			     sugg_entry_t **items, int *count,
 			     unsigned int expect_source, long expect_mtime);
@@ -154,9 +180,11 @@ extern int sugg_pcache_read (int kind, const char *scope,
 extern void sugg_pcache_free_items (sugg_entry_t *items, int count);
 
 /* Check a shard without loading its records: header, size, checksum,
-   schema version and source.  Returns SUGG_PCACHE_OK when it would
-   load.  Unlike a read, this does not delete a shard it rejects, so a
-   caller can ask about a shard without changing anything. */
+   schema version and source.  Returns SUGG_PCACHE_OK when all of those
+   pass; the records themselves are examined only by a read, which can
+   still refuse the shard.  Unlike a read, this does not delete a shard
+   it rejects, so a caller can ask about a shard without changing
+   anything. */
 extern int sugg_pcache_validate (int kind, const char *scope,
 				 unsigned int expect_source,
 				 long expect_mtime);
@@ -171,7 +199,8 @@ extern int sugg_pcache_validate (int kind, const char *scope,
 extern int sugg_pcache_invalidate (int kind, const char *scope);
 
 /* Remove every shard.  For a schema upgrade or an explicit reset - not
-   something to reach for when one command changed. */
+   something to reach for when one command changed.  Only files named as
+   this layer names them are removed. */
 extern int sugg_pcache_invalidate_all (void);
 
 /* ---- lazy loading into the databases ------------------------------
@@ -185,9 +214,9 @@ extern int sugg_pcache_invalidate_all (void);
    matching save. */
 
 /* PATH_ID identifies the $PATH the command set was built from - see
-   sugg_pcache_source_id.  A different $PATH invalidates the shard,
-   because a command list built from one search path does not describe
-   another. */
+   sugg_pcache_source_id.  Each $PATH has a shard of its own, because a
+   command list built from one search path does not describe another;
+   the SUGG_PCACHE_MAX_COMMAND_SHARDS most recently saved are kept. */
 extern int sugg_pcache_load_commands (unsigned int path_id);
 extern int sugg_pcache_save_commands (unsigned int path_id);
 

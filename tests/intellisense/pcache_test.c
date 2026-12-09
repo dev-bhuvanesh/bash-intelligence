@@ -20,6 +20,8 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <dirent.h>
+#include <time.h>
+#include <utime.h>
 
 #include "suggmodel.h"
 #include "dbversion.h"
@@ -425,8 +427,10 @@ test_validation (void)
   CHECK ("validate: reading it is a stale miss",
 	 sugg_pcache_read (SUGG_KIND_COMMAND, 0, &back, &n, 0, 0)
 	 == SUGG_PCACHE_STALE);
-  CHECK ("validate: the read removed the bad shard",
-	 file_exists (SUGG_KIND_COMMAND, 0) == 0);
+  /* Intact, just another build's: deleting it would let two builds
+     sharing a cache keep destroying each other's work. */
+  CHECK ("validate: the read leaves another build's shard alone",
+	 file_exists (SUGG_KIND_COMMAND, 0));
 
   /* Magic. */
   sugg_pcache_write (SUGG_KIND_COMMAND, 0, v, 10, 0, 0);
@@ -434,6 +438,10 @@ test_validation (void)
   CHECK ("validate: a wrong magic is rejected",
 	 sugg_pcache_validate (SUGG_KIND_COMMAND, 0, 0, 0)
 	 == SUGG_PCACHE_STALE);
+  CHECK ("validate: and a read removes the damaged shard",
+	 sugg_pcache_read (SUGG_KIND_COMMAND, 0, &back, &n, 0, 0)
+	 == SUGG_PCACHE_STALE
+	 && file_exists (SUGG_KIND_COMMAND, 0) == 0);
 
   /* Payload integrity. */
   sugg_pcache_write (SUGG_KIND_COMMAND, 0, v, 10, 0, 0);
@@ -648,11 +656,28 @@ test_lazy (void)
   CHECK ("lazy: ls's options are untouched by that",
 	 sugg_pcache_load_options ("ls", 1700000000L) == 1);
 
-  /* A changed $PATH invalidates the command shard. */
+  /* A different $PATH is a different command list, and has a shard of
+     its own: it used to share one, so two shells with different $PATHs
+     each found the other's there, threw it away and wrote their own. */
   sugg_pcache_save_commands (sugg_pcache_source_id ("/usr/bin"));
-  CHECK ("lazy: a different $PATH makes the command shard a stale miss",
+  CHECK ("lazy: a different $PATH does not see this one's commands",
 	 sugg_pcache_load_commands (sugg_pcache_source_id ("/usr/bin:/opt"))
-	 == SUGG_PCACHE_STALE);
+	 == SUGG_PCACHE_MISSING);
+  sugg_cmddb_clear ();
+  sugg_cmddb_add ("opttool", "A tool under /opt", SUGG_ORIGIN_PATH, 0);
+  CHECK ("lazy: and saving its own leaves this one's in place",
+	 sugg_pcache_save_commands (sugg_pcache_source_id ("/usr/bin:/opt"))
+	 == SUGG_PCACHE_OK);
+  sugg_cmddb_clear ();
+  CHECK ("lazy: so each $PATH loads its own list",
+	 sugg_pcache_load_commands (sugg_pcache_source_id ("/usr/bin")) == 3
+	 && sugg_cmddb_contains ("opttool") == 0);
+  sugg_cmddb_clear ();
+  CHECK ("lazy: both of them",
+	 sugg_pcache_load_commands (sugg_pcache_source_id ("/usr/bin:/opt"))
+	 == 1 && sugg_cmddb_contains ("opttool"));
+  sugg_cmddb_clear ();
+  sugg_pcache_load_commands (sugg_pcache_source_id ("/usr/bin"));
 
   /* Never the source of truth: with the layer off, everything simply
      misses and the caller falls back. */
@@ -788,7 +813,271 @@ test_bounds (void)
   CHECK ("bounds: no memory leaked", mem_live == 0);
 }
 
-/* ------------------- 8. failure cannot reach the shell ------------- */
+/* ------------------- 8. the directory and its files --------------- */
+
+/* FNV-1a, as the writer computes it, so a test can change a record and
+   keep the shard's checksum valid - the case where only the record
+   checks stand between a crafted file and the popup. */
+static void
+reseal (int kind, const char *scope)
+{
+  char p[512];
+  unsigned char buf[65536];
+  unsigned int h = 2166136261u;
+  ssize_t len, i;
+  int fd;
+
+  shard_name (p, kind, scope);
+  fd = open (p, O_RDWR);
+  if (fd < 0)
+    return;
+  len = read (fd, buf, sizeof (buf));
+  for (i = 48; i < len; i++)
+    {
+      h ^= buf[i];
+      h *= 16777619u;
+    }
+  buf[20] = (unsigned char) (h & 0xffu);
+  buf[21] = (unsigned char) ((h >> 8) & 0xffu);
+  buf[22] = (unsigned char) ((h >> 16) & 0xffu);
+  buf[23] = (unsigned char) ((h >> 24) & 0xffu);
+  if (lseek (fd, 20, SEEK_SET) == 20 && write (fd, buf + 20, 4) != 4)
+    perror ("write");
+  close (fd);
+}
+
+static int
+read_victim (const char *path, char *out, size_t n)
+{
+  int fd = open (path, O_RDONLY);
+  ssize_t got;
+
+  if (fd < 0)
+    return -1;
+  got = read (fd, out, n - 1);
+  close (fd);
+  if (got < 0)
+    return -1;
+  out[got] = '\0';
+  return 0;
+}
+
+static void
+test_file_safety (void)
+{
+  sugg_entry_t *v, *back;
+  sugg_pcache_stats_t s;
+  char p[512], q[512], victim[512], buf[64], sc[32];
+  struct stat st;
+  int n, i, fd, before;
+
+  printf ("\n-- the directory and its files --\n");
+
+  /* A victim outside the cache that links will point at. */
+  sprintf (victim, "%s/victim", scratch_base);
+  fd = open (victim, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  if (fd >= 0)
+    {
+      if (write (fd, "precious", 8) != 8)
+	perror ("write");
+      close (fd);
+    }
+
+  /* A link planted under the old fixed temporary name was followed and
+     its target truncated.  Temporaries are now unique and exclusive. */
+  fresh ();
+  mkdir (scratch, 0700);
+  sprintf (p, "%s/%d-_.tmp", scratch, SUGG_KIND_COMMAND);
+  if (symlink (victim, p) != 0)
+    perror ("symlink");
+  v = make_items (SUGG_KIND_COMMAND, 0, 4);
+  CHECK ("files: a write succeeds beside a planted link",
+	 sugg_pcache_write (SUGG_KIND_COMMAND, 0, v, 4, 0, 0)
+	 == SUGG_PCACHE_OK);
+  CHECK ("files: and does not write through it",
+	 read_victim (victim, buf, sizeof (buf)) == 0
+	 && strcmp (buf, "precious") == 0);
+  unlink (p);
+
+  /* A link planted under the shard's own name is replaced, not
+     followed, by the rename; and a read does not follow one either. */
+  shard_name (p, SUGG_KIND_OPTION, "man");
+  if (symlink (victim, p) != 0)
+    perror ("symlink");
+  CHECK ("files: a linked shard is not read through",
+	 sugg_pcache_read (SUGG_KIND_OPTION, "man", &back, &n, 0, 0)
+	 == SUGG_PCACHE_MISSING);
+  sugg_pcache_write (SUGG_KIND_OPTION, "man", v, 4, 0, 0);
+  CHECK ("files: writing that shard replaces the link, not its target",
+	 lstat (p, &st) == 0 && S_ISREG (st.st_mode)
+	 && read_victim (victim, buf, sizeof (buf)) == 0
+	 && strcmp (buf, "precious") == 0);
+  CHECK ("files: and leaves no temporary behind",
+	 count_files (scratch) == 2);	/* 1-_ and 2-man */
+
+  /* The directory itself: a link to one, or one others can write
+     into, is somewhere another user could prepare. */
+  sugg_pcache_shutdown ();
+  sprintf (q, "%s/linked", scratch_base);
+  unlink (q);
+  if (symlink (scratch, q) != 0)
+    perror ("symlink");
+  sugg_pcache_init (q);
+  CHECK ("files: a cache directory that is a link is not written",
+	 sugg_pcache_write (SUGG_KIND_OPTION, "ls", v, 4, 0, 0)
+	 == SUGG_PCACHE_ERR);
+  CHECK ("files: nor read",
+	 sugg_pcache_read (SUGG_KIND_OPTION, "man", &back, &n, 0, 0)
+	 == SUGG_PCACHE_MISSING);
+  CHECK ("files: nor swept",
+	 sugg_pcache_invalidate_all () == SUGG_PCACHE_OK
+	 && count_files (scratch) == 2);
+  sugg_pcache_shutdown ();
+  unlink (q);
+
+  sugg_pcache_init (scratch);
+  chmod (scratch, 0777);
+  CHECK ("files: a directory others can write into is not written",
+	 sugg_pcache_write (SUGG_KIND_OPTION, "ls", v, 4, 0, 0)
+	 == SUGG_PCACHE_ERR);
+  CHECK ("files: nor read",
+	 sugg_pcache_read (SUGG_KIND_OPTION, "man", &back, &n, 0, 0)
+	 == SUGG_PCACHE_MISSING);
+  chmod (scratch, 0700);
+  CHECK ("files: once it is private again it is used",
+	 sugg_pcache_read (SUGG_KIND_OPTION, "man", &back, &n, 0, 0)
+	 == SUGG_PCACHE_OK && n == 4);
+  sugg_pcache_free_items (back, n);
+
+  /* Ownership is checked as well; changing it needs privilege. */
+  if (geteuid () == 0 && chown (scratch, 65534, 65534) == 0)
+    {
+      CHECK ("files: a directory owned by someone else is not used",
+	     sugg_pcache_write (SUGG_KIND_OPTION, "ls", v, 4, 0, 0)
+	     == SUGG_PCACHE_ERR
+	     && sugg_pcache_read (SUGG_KIND_OPTION, "man", &back, &n, 0, 0)
+	     == SUGG_PCACHE_MISSING);
+      if (chown (scratch, 0, 0) != 0)
+	perror ("chown");
+    }
+  else
+    {
+      t_pass++;
+      printf ("PASS  files: (ownership check skipped - not root)\n");
+    }
+
+  /* The sweep removes only what this layer named. */
+  sprintf (p, "%s/notes.txt", scratch);
+  fd = open (p, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  if (fd >= 0)
+    close (fd);
+  sprintf (p, "%s/1-", scratch);	/* shard-like, but no scope */
+  fd = open (p, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  if (fd >= 0)
+    close (fd);
+  sprintf (p, "%s/%s", scratch, ".tmp-2-git-1-0");	/* abandoned */
+  fd = open (p, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  if (fd >= 0)
+    {
+      struct utimbuf old;
+
+      close (fd);
+      old.actime = old.modtime = time ((time_t *) 0) - 7200;
+      utime (p, &old);
+    }
+  sprintf (q, "%s/%s", scratch, ".tmp-2-vim-1-0");	/* in progress */
+  fd = open (q, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  if (fd >= 0)
+    close (fd);
+  sugg_pcache_invalidate_all ();
+  CHECK ("files: invalidating everything removes the shards",
+	 file_exists (SUGG_KIND_OPTION, "man") == 0
+	 && file_exists (SUGG_KIND_COMMAND, 0) == 0);
+  CHECK ("files: but not a file this layer did not name",
+	 count_files (scratch) == 2);	/* notes.txt and "1-" */
+  CHECK ("files: an abandoned temporary is cleared away",
+	 stat (p, &st) != 0);
+  CHECK ("files: one that may still be in use is not",
+	 stat (q, &st) == 0);
+  unlink (q);
+
+  /* A record that could not be read back exactly is left out of a
+     write, and counted; it used to make the reader stop there and
+     return the records before it as if that were all. */
+  {
+    char longdesc[5000];
+
+    memset (longdesc, 'x', sizeof (longdesc) - 1);
+    longdesc[sizeof (longdesc) - 1] = '\0';
+    sugg_entry_set (&v[1], SUGG_KIND_COMMAND, SUGG_ORIGIN_CURATED, 0,
+		    "toolong", longdesc);
+    sugg_entry_set (&v[2], SUGG_KIND_COMMAND, SUGG_ORIGIN_CURATED, 0,
+		    "esc\033[2J", "Clears the screen when shown");
+  }
+  sugg_pcache_reset_stats ();
+  CHECK ("files: a write leaves out what cannot be read back",
+	 sugg_pcache_write (SUGG_KIND_COMMAND, 0, v, 4, 0, 0)
+	 == SUGG_PCACHE_OK);
+  sugg_pcache_stats (&s);
+  CHECK ("files: and counts it", s.records_skipped == 2);
+  CHECK ("files: the rest load in full",
+	 sugg_pcache_read (SUGG_KIND_COMMAND, 0, &back, &n, 0, 0)
+	 == SUGG_PCACHE_OK && n == 2);
+  sugg_pcache_free_items (back, n);
+
+  /* A record this writer would never produce, under a valid checksum:
+     the whole shard is refused, rather than loaded up to that point. */
+  drop_items (v, 4);
+  v = make_items (SUGG_KIND_COMMAND, 0, 4);
+  sugg_pcache_write (SUGG_KIND_COMMAND, 0, v, 4, 0, 0);
+  corrupt_byte (SUGG_KIND_COMMAND, 0, 48 + 3 * (16 + 5 + 13) + 16, 0x1b);
+  reseal (SUGG_KIND_COMMAND, 0);
+  CHECK ("files: an escape byte in the last record refuses the shard",
+	 sugg_pcache_read (SUGG_KIND_COMMAND, 0, &back, &n, 0, 0)
+	 == SUGG_PCACHE_STALE && back == 0 && n == 0);
+  CHECK ("files: and removes it as damaged",
+	 file_exists (SUGG_KIND_COMMAND, 0) == 0);
+
+  /* Source mismatch is not damage: the shard stays for its owner. */
+  sugg_pcache_write (SUGG_KIND_COMMAND, 0, v, 4, 11, 0);
+  CHECK ("files: another source's shard is a stale miss",
+	 sugg_pcache_read (SUGG_KIND_COMMAND, 0, &back, &n, 22, 0)
+	 == SUGG_PCACHE_STALE);
+  CHECK ("files: and is left in place",
+	 file_exists (SUGG_KIND_COMMAND, 0)
+	 && sugg_pcache_read (SUGG_KIND_COMMAND, 0, &back, &n, 11, 0)
+	 == SUGG_PCACHE_OK && n == 4);
+  sugg_pcache_free_items (back, n);
+  drop_items (v, 4);
+
+  /* Command shards are one per $PATH and large, so only a few are
+     kept - always including the one just written. */
+  sugg_pcache_shutdown ();
+  rm_rf (scratch);
+  sugg_pcache_init (scratch);
+  sugg_cmddb_shutdown ();
+  sugg_cmddb_init ();
+  sugg_cmddb_add ("ls", "List directory contents", SUGG_ORIGIN_CURATED, 0);
+  for (i = 0; i < SUGG_PCACHE_MAX_COMMAND_SHARDS + 3; i++)
+    {
+      sprintf (sc, "/bin:/opt/%d", i);
+      sugg_pcache_save_commands (sugg_pcache_source_id (sc));
+    }
+  before = count_files (scratch);
+  CHECK ("files: command shards are held to their own bound",
+	 before == SUGG_PCACHE_MAX_COMMAND_SHARDS);
+  sugg_cmddb_clear ();
+  CHECK ("files: and the one just written is among them",
+	 sugg_pcache_load_commands (sugg_pcache_source_id (sc)) == 1);
+  sugg_cmddb_shutdown ();
+
+  sugg_pcache_shutdown ();
+  rm_rf (scratch);
+  unlink (victim);
+  CHECK ("files: no memory leaked", mem_live == 0);
+}
+
+/* ------------------- 9. failure cannot reach the shell ------------- */
 
 static void
 test_failure_isolation (void)
@@ -890,6 +1179,7 @@ main (int argc, char **argv)
   test_lazy ();
   test_invalidation ();
   test_bounds ();
+  test_file_safety ();
   test_failure_isolation ();
 
   rm_rf (scratch);

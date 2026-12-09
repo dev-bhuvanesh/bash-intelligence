@@ -80,7 +80,37 @@
 #define PC_HEADER_LEN	48
 #define PC_MAX_STRING	4096		/* per field, sanity bound */
 
+/* A killed writer leaves its temporary behind, and with a name unique
+   to each writer nothing would ever reuse - and so replace - it.  The
+   sweep removes ours once they are this old, which no live write is. */
+#define PC_STALE_TEMP_SECS	3600L
+#define PC_TEMP_PREFIX		".tmp-"
+
+/* Opening a shard must neither follow a link planted under its name nor
+   block on a FIFO planted there; neither flag changes anything for the
+   regular file that is expected. */
+#if defined (O_NOFOLLOW)
+#  define PC_O_NOFOLLOW	O_NOFOLLOW
+#else
+#  define PC_O_NOFOLLOW	0
+#endif
+#if defined (O_NONBLOCK)
+#  define PC_O_NONBLOCK	O_NONBLOCK
+#else
+#  define PC_O_NONBLOCK	0
+#endif
+
+/* What a header check concluded.  The distinction is what is done with
+   the file: a corrupt one is no use to anyone and is removed, but an
+   intact shard written for another $PATH, another binary or another
+   build is left alone - another shell may be using it, and deleting it
+   as "corrupt" was how two shells kept destroying each other's cache. */
+#define HDR_OK		0
+#define HDR_FOREIGN	1
+#define HDR_CORRUPT	2
+
 static char *cache_dir = 0;
+static unsigned long tmp_seq = 0;
 static int pc_up = 0;
 static int pc_enabled = 0;
 static sugg_pcache_stats_t stats;
@@ -220,24 +250,142 @@ join_path (char *buf, size_t bufsz, const char *dir, const char *name)
   return 1;
 }
 
-/* Create the cache directory on first write.  Only the leaf is created:
-   a missing parent means the caller pointed at somewhere that does not
-   exist, and silently building a tree under it would be a surprise. */
+/* The cache directory has to be a real directory - not a link to one -
+   owned by this user and writable by nobody else.  Anywhere else,
+   another user could plant a file or a link for this layer to read or
+   to write through, so it is treated as absent: the cost is "not
+   cached", which is always safe.  One lstat, so it is cheap enough to
+   ask before every operation rather than trusting an earlier answer. */
 static int
-ensure_dir (void)
+dir_safe (void)
 {
   struct stat st;
 
+  if (cache_dir == 0 || lstat (cache_dir, &st) != 0)
+    return 0;
+  if (S_ISDIR (st.st_mode) == 0)
+    return 0;
+#if defined (HAVE_GETEUID)
+  if (st.st_uid != geteuid ())
+    return 0;
+#endif
+  if (st.st_mode & (S_IWGRP | S_IWOTH))
+    return 0;
+  return 1;
+}
+
+/* Create the cache directory on first write.  Only the leaf is created:
+   a missing parent means the caller pointed at somewhere that does not
+   exist, and silently building a tree under it would be a surprise.
+   Made just now, made by another shell that won the race, or found
+   already there, it passes the same checks before anything is written
+   into it. */
+static int
+ensure_dir (void)
+{
   if (cache_dir == 0)
     return -1;
-  if (stat (cache_dir, &st) == 0)
-    return S_ISDIR (st.st_mode) ? 0 : -1;
-  if (mkdir (cache_dir, 0700) == 0)
+  if (mkdir (cache_dir, 0700) != 0 && errno != EEXIST)
+    return -1;
+  return dir_safe () ? 0 : -1;
+}
+
+/* Is NAME a shard name this layer writes - "<kind>-<scope>", the kind
+   in range and the scope one sugg_pcache_scope_ok accepts, or the "_"
+   that stands for none - and, when KIND_FILTER is non-zero, of that
+   kind?  The directory is the user's: a file this layer did not name is
+   not this layer's to delete, however it got there. */
+static int
+shard_name_ok (const char *name, int kind_filter)
+{
+  const char *p = name;
+  int kind = 0;
+
+  if (*p < '1' || *p > '9')
     return 0;
-  /* Someone else may have won the race; accept their directory. */
-  if (errno == EEXIST && stat (cache_dir, &st) == 0 && S_ISDIR (st.st_mode))
+  while (*p >= '0' && *p <= '9')
+    {
+      kind = kind * 10 + (*p - '0');
+      if (kind >= SUGG_KIND_MAX)
+	return 0;
+      p++;
+    }
+  if (kind <= SUGG_KIND_UNKNOWN || *p++ != '-')
     return 0;
-  return -1;
+  if (kind_filter && kind != kind_filter)
+    return 0;
+  if (strcmp (p, "_") == 0)
+    return 1;
+  return *p != '\0' && sugg_pcache_scope_ok (p);
+}
+
+/* Is NAME one of this layer's temporaries (see open_temp)? */
+static int
+temp_name_ok (const char *name)
+{
+  size_t n = strlen (PC_TEMP_PREFIX);
+
+  return strncmp (name, PC_TEMP_PREFIX, n) == 0
+	 && shard_name_ok (name + n, 0) != 0;
+}
+
+/* Open a fresh temporary beside the shard for (KIND, SCOPE).  The name
+   is unique to this process and attempt, and O_EXCL refuses anything
+   already there - including a link planted under the name, which the
+   single fixed name opened with O_TRUNC this replaced would follow and
+   overwrite.  One name per writer is also what lets two shells save the
+   same shard at once: each renames a whole file into place, so the
+   result is one or the other, never a blend of both.  The name starts
+   with a dot, so nothing that lists shards can mistake it for one.
+   Returns the descriptor and sets *TMP_OUT, or returns -1. */
+static int
+open_temp (int kind, const char *scope, char **tmp_out)
+{
+  const char *sc = (scope && *scope) ? scope : "_";
+  char *tmp;
+  int attempt, fd = -1;
+
+  tmp = (char *) xmalloc (strlen (cache_dir) + strlen (sc) + 80);
+  for (attempt = 0; attempt < 8; attempt++)
+    {
+      sprintf (tmp, "%s/%s%d-%s-%ld-%lu", cache_dir, PC_TEMP_PREFIX, kind,
+	       sc, (long) getpid (), tmp_seq++);
+      fd = open (tmp, O_WRONLY | O_CREAT | O_EXCL | PC_O_NOFOLLOW, 0600);
+      if (fd >= 0 || errno != EEXIST)
+	break;
+    }
+  if (fd < 0)
+    {
+      xfree (tmp);
+      return -1;
+    }
+  *tmp_out = tmp;
+  return fd;
+}
+
+/* Can this text be written and read back exactly, and shown?  A field
+   the reader would refuse as too long, or holding a control byte that
+   would reach the terminal from a popup, is left out of a shard. */
+static int
+field_ok (const char *t)
+{
+  const unsigned char *u;
+
+  if (t == 0)
+    return 1;
+  if (strlen (t) >= PC_MAX_STRING)
+    return 0;
+  for (u = (const unsigned char *) t; *u; u++)
+    if (*u < 0x20 || *u == 0x7f)
+      return 0;
+  return 1;
+}
+
+static int
+record_ok (const sugg_entry_t *e)
+{
+  return sugg_entry_valid (e) && field_ok (e->name) && field_ok (e->desc)
+	 && field_ok (e->parent);
 }
 
 /* ---- payload encoding --------------------------------------------- */
@@ -294,6 +442,14 @@ sugg_pcache_write (int kind, const char *scope, const sugg_entry_t *items,
     {
       if (sugg_entry_valid (&items[i]) == 0)
 	continue;
+      if (record_ok (&items[i]) == 0)
+	{
+	  /* Left out, and counted, rather than written as something
+	     the reader would refuse - which used to make it stop
+	     reading at that record and silently return the rest. */
+	  stats.records_skipped++;
+	  continue;
+	}
       payload += record_len (&items[i]);
       written++;
     }
@@ -310,11 +466,8 @@ sugg_pcache_write (int kind, const char *scope, const sugg_entry_t *items,
     }
 
   path = shard_path (kind, scope, "");
-  tmp = shard_path (kind, scope, ".tmp");
-  if (path == 0 || tmp == 0)
+  if (path == 0)
     {
-      xfree (path);
-      xfree (tmp);
       stats.write_fails++;
       return SUGG_PCACHE_ERR;
     }
@@ -326,7 +479,7 @@ sugg_pcache_write (int kind, const char *scope, const sugg_entry_t *items,
       const sugg_entry_t *e = &items[i];
       size_t nl, dl, pl;
 
-      if (sugg_entry_valid (e) == 0)
+      if (record_ok (e) == 0)
 	continue;
       nl = e->name ? strlen (e->name) : 0;
       dl = e->desc ? strlen (e->desc) : 0;
@@ -363,7 +516,8 @@ sugg_pcache_write (int kind, const char *scope, const sugg_entry_t *items,
      shard or the new one - an interrupted write cannot produce a
      half-file, which is the failure that would otherwise be discovered
      only at the next start. */
-  fd = open (tmp, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  tmp = (char *) 0;
+  fd = open_temp (kind, scope, &tmp);
   ok = (fd >= 0);
   if (ok)
     ok = (write (fd, hdr, sizeof (hdr)) == (ssize_t) sizeof (hdr));
@@ -383,7 +537,7 @@ sugg_pcache_write (int kind, const char *scope, const sugg_entry_t *items,
     ok = 0;
   if (ok)
     ok = (rename (tmp, path) == 0);
-  if (ok == 0)
+  if (ok == 0 && tmp)
     unlink (tmp);
 
   xfree (buf);
@@ -414,15 +568,18 @@ read_file (const char *path, size_t *len_out)
   size_t len, off;
   int fd;
 
-  if (stat (path, &st) != 0 || S_ISREG (st.st_mode) == 0)
-    return (unsigned char *) 0;
-  if (st.st_size < PC_HEADER_LEN
-      || (unsigned long) st.st_size > SUGG_PCACHE_MAX_FILE_BYTES)
-    return (unsigned char *) 0;
-
-  fd = open (path, O_RDONLY);
+  /* What is checked is what was opened: the descriptor, not the name,
+     so nothing can be swapped in between the check and the read. */
+  fd = open (path, O_RDONLY | PC_O_NOFOLLOW | PC_O_NONBLOCK);
   if (fd < 0)
     return (unsigned char *) 0;
+  if (fstat (fd, &st) != 0 || S_ISREG (st.st_mode) == 0
+      || st.st_size < PC_HEADER_LEN
+      || (unsigned long) st.st_size > SUGG_PCACHE_MAX_FILE_BYTES)
+    {
+      close (fd);
+      return (unsigned char *) 0;
+    }
 
   len = (size_t) st.st_size;
   buf = (unsigned char *) xmalloc (len);
@@ -445,7 +602,9 @@ read_file (const char *path, size_t *len_out)
 
 /* Everything a shard has to satisfy before a single record is trusted.
    Ordered cheapest first, and deliberately exhaustive: the whole reason
-   this layer is safe to have is that a file existing proves nothing. */
+   this layer is safe to have is that a file existing proves nothing.
+   Returns HDR_OK, HDR_FOREIGN for an intact shard that is not for this
+   reader, or HDR_CORRUPT. */
 static int
 header_ok (const unsigned char *buf, size_t len, int kind,
 	   unsigned int expect_source, long expect_mtime,
@@ -455,43 +614,44 @@ header_ok (const unsigned char *buf, size_t len, int kind,
   long mtime;
 
   if (get32 (buf + 0) != PC_MAGIC)
-    return 0;
+    return HDR_CORRUPT;
 
   /* The schema check is the shared one: a cache written by a build with
-     a different record layout is discarded, never reinterpreted. */
+     a different record layout is never reinterpreted.  It is that
+     build's, though, not damage, so it is left for it. */
   version = get32 (buf + 4);
   if (sugg_db_check (SUGG_DB_MAGIC, version) != SUGG_DB_COMPAT_OK)
-    return 0;
+    return HDR_FOREIGN;
 
   if ((int) get32 (buf + 8) != kind)
-    return 0;
+    return HDR_CORRUPT;
 
   count = get32 (buf + 12);
   payload = get32 (buf + 16);
   if (count > SUGG_PCACHE_MAX_RECORDS)
-    return 0;
+    return HDR_CORRUPT;
   if ((size_t) payload + PC_HEADER_LEN != len)
-    return 0;			/* truncated or trailing junk */
+    return HDR_CORRUPT;		/* truncated or trailing junk */
 
   sum = get32 (buf + 20);
   if (checksum (buf + PC_HEADER_LEN, payload) != sum)
-    return 0;
+    return HDR_CORRUPT;
 
   /* Source identity: a command list built from one $PATH does not
      describe another, however intact the file is. */
   src = get32 (buf + 24);
   if (expect_source != 0 && src != expect_source)
-    return 0;
+    return HDR_FOREIGN;
 
   /* Modification time: the underlying thing changed, so what was
      derived from it is assumed to have changed too. */
   mtime = get64 (buf + 28);
   if (expect_mtime != 0 && mtime != expect_mtime)
-    return 0;
+    return HDR_FOREIGN;
 
   *count_out = count;
   *payload_out = payload;
-  return 1;
+  return HDR_OK;
 }
 
 int
@@ -509,6 +669,11 @@ sugg_pcache_validate (int kind, const char *scope, unsigned int expect_source,
   path = shard_path (kind, scope, "");
   if (path == 0)
     return SUGG_PCACHE_ERR;
+  if (dir_safe () == 0)
+    {
+      xfree (path);
+      return SUGG_PCACHE_MISSING;
+    }
 
   buf = read_file (path, &len);
   xfree (path);
@@ -516,7 +681,7 @@ sugg_pcache_validate (int kind, const char *scope, unsigned int expect_source,
     return SUGG_PCACHE_MISSING;
 
   r = header_ok (buf, len, kind, expect_source, expect_mtime, &count, &payload)
-      ? SUGG_PCACHE_OK : SUGG_PCACHE_STALE;
+      == HDR_OK ? SUGG_PCACHE_OK : SUGG_PCACHE_STALE;
   xfree (buf);
   return r;
 }
@@ -532,6 +697,7 @@ sugg_pcache_read (int kind, const char *scope, sugg_entry_t **items_out,
   size_t len, payload;
   unsigned int count;
   unsigned int i, got = 0;
+  int h, bad = 0;
 
   if (items_out)
     *items_out = (sugg_entry_t *) 0;
@@ -547,7 +713,7 @@ sugg_pcache_read (int kind, const char *scope, sugg_entry_t **items_out,
   if (path == 0)
     return SUGG_PCACHE_ERR;
 
-  buf = read_file (path, &len);
+  buf = (dir_safe () ? read_file (path, &len) : (unsigned char *) 0);
   if (buf == 0)
     {
       xfree (path);
@@ -555,19 +721,21 @@ sugg_pcache_read (int kind, const char *scope, sugg_entry_t **items_out,
       return SUGG_PCACHE_MISSING;
     }
 
-  if (header_ok (buf, len, kind, expect_source, expect_mtime, &count,
-		 &payload) == 0)
+  h = header_ok (buf, len, kind, expect_source, expect_mtime, &count,
+		 &payload);
+  if (h != HDR_OK)
     {
-      /* Delete it on the way past.  A shard that has failed once will
-	 fail every time, and leaving it costs a read and a checksum on
-	 every start until something else removes it. */
-      unlink (path);
+      /* A corrupt shard is deleted on the way past: it will fail every
+	 time, and leaving it costs a read and a checksum on every start
+	 until something else removes it.  A foreign one is left - see
+	 HDR_FOREIGN - and the next write for this key replaces it. */
+      if (h == HDR_CORRUPT)
+	unlink (path);
       xfree (path);
       xfree (buf);
       stats.load_stale++;
       return SUGG_PCACHE_STALE;
     }
-  xfree (path);
 
   v = (sugg_entry_t *) xmalloc ((count ? count : 1) * sizeof (sugg_entry_t));
   p = buf + PC_HEADER_LEN;
@@ -584,9 +752,17 @@ sugg_pcache_read (int kind, const char *scope, sugg_entry_t **items_out,
 	 is read.  The checksum already says the bytes are the ones that
 	 were written, but a length field is still just a number, and a
 	 record that claims to run past the end must stop the load
-	 rather than read off the buffer. */
+	 rather than read off the buffer.
+
+	 Anything the writer would not have produced - a record that
+	 overruns, a field too long, a control byte - refuses the whole
+	 shard.  Stopping at it and returning what came before, which is
+	 what this used to do, was a silent partial load. */
       if ((size_t) (end - p) < 14)
-	break;
+	{
+	  bad = 1;
+	  break;
+	}
       ekind = *p++;
       eorigin = *p++;
       meta = get32 (p); p += 4;
@@ -595,24 +771,48 @@ sugg_pcache_read (int kind, const char *scope, sugg_entry_t **items_out,
       dl = (size_t) p[0] | ((size_t) p[1] << 8); p += 2;
       pl = (size_t) p[0] | ((size_t) p[1] << 8); p += 2;
 
-      if (nl >= PC_MAX_STRING || dl >= PC_MAX_STRING || pl >= PC_MAX_STRING)
-	break;
-      if ((size_t) (end - p) < nl + dl + pl)
-	break;
+      if (nl >= PC_MAX_STRING || dl >= PC_MAX_STRING || pl >= PC_MAX_STRING
+	  || (size_t) (end - p) < nl + dl + pl)
+	{
+	  bad = 1;
+	  break;
+	}
 
       memcpy (nbuf, p, nl); nbuf[nl] = '\0'; p += nl;
       memcpy (dbuf, p, dl); dbuf[dl] = '\0'; p += dl;
       memcpy (pbuf, p, pl); pbuf[pl] = '\0'; p += pl;
 
+      /* A NUL inside a field would cut it short without a trace. */
+      if (strlen (nbuf) != nl || strlen (dbuf) != dl || strlen (pbuf) != pl
+	  || field_ok (nbuf) == 0 || field_ok (dbuf) == 0
+	  || field_ok (pbuf) == 0)
+	{
+	  bad = 1;
+	  break;
+	}
+
       sugg_entry_init (&v[got]);
       if (sugg_entry_set (&v[got], ekind, eorigin, pl ? pbuf : 0, nbuf,
 			  dl ? dbuf : 0) != 0)
-	continue;		/* a record that will not load is skipped */
+	{
+	  bad = 1;
+	  break;
+	}
       v[got].meta = meta;
       v[got].priority = prio;
       got++;
     }
   xfree (buf);
+
+  if (bad || p != end)
+    {
+      sugg_pcache_free_items (v, (int) got);
+      unlink (path);
+      xfree (path);
+      stats.load_stale++;
+      return SUGG_PCACHE_STALE;
+    }
+  xfree (path);
 
   *items_out = v;
   *count_out = (int) got;
@@ -646,7 +846,8 @@ sugg_pcache_invalidate (int kind, const char *scope)
   path = shard_path (kind, scope, "");
   if (path == 0)
     return SUGG_PCACHE_ERR;
-  r = (unlink (path) == 0) ? SUGG_PCACHE_OK : SUGG_PCACHE_MISSING;
+  r = (dir_safe () && unlink (path) == 0) ? SUGG_PCACHE_OK
+					  : SUGG_PCACHE_MISSING;
   xfree (path);
   if (r == SUGG_PCACHE_OK)
     stats.invalidations++;
@@ -655,35 +856,56 @@ sugg_pcache_invalidate (int kind, const char *scope)
 
 /* Walk the cache directory and remove shards.  WANT_KEEP is the number
    of most recently modified shards to leave behind; 0 removes all.
-   Returns how many were removed.
+   KIND_FILTER, when non-zero, confines the walk to shards of that kind.
+   SPARE, when not NULL, names a shard that is never removed - the one
+   just written, which a clock with whole-second resolution can make
+   look no newer than the rest.  Returns how many were removed.
+
+   Only names this layer writes are considered, and temporaries left by
+   killed writers are removed once they are clearly abandoned: anything
+   else in the directory is not this layer's to delete.
 
    This is the one operation here that touches every file, and it is
    confined to explicit resets and to the bound check after a write -
    never to a read, and never to anything on the keystroke path. */
 static int
-sweep (int want_keep)
+sweep (int want_keep, int kind_filter, const char *spare)
 {
   DIR *d;
   struct dirent *de;
   char **name = 0;
   long *mtime = 0;
-  int n = 0, cap = 0, i, j, removed = 0;
+  long now;
+  int n = 0, cap = 0, i, j, removed = 0, spared = 0;
   char path[4096];
   struct stat st;
 
-  if (cache_dir == 0)
+  if (cache_dir == 0 || dir_safe () == 0)
     return 0;
   d = opendir (cache_dir);
   if (d == 0)
     return 0;
 
+  now = (long) time ((time_t *) 0);
   while ((de = readdir (d)) != 0)
     {
-      if (de->d_name[0] == '.')
-	continue;
       if (join_path (path, sizeof (path), cache_dir, de->d_name) == 0)
 	continue;
-      if (stat (path, &st) != 0 || S_ISREG (st.st_mode) == 0)
+      if (temp_name_ok (de->d_name))
+	{
+	  if (lstat (path, &st) == 0 && S_ISREG (st.st_mode)
+	      && now - (long) st.st_mtime > PC_STALE_TEMP_SECS)
+	    unlink (path);
+	  continue;
+	}
+      if (shard_name_ok (de->d_name, kind_filter) == 0)
+	continue;
+      if (spare && strcmp (de->d_name, spare) == 0)
+	{
+	  spared = 1;
+	  continue;
+	}
+      if (lstat (path, &st) != 0 || S_ISREG (st.st_mode) == 0)
 	continue;
       if (n == cap)
 	{
@@ -716,6 +938,9 @@ sweep (int want_keep)
       mtime[j + 1] = tm;
     }
 
+  /* The spared shard is one of those kept. */
+  if (spared && want_keep > 0)
+    want_keep--;
   for (i = 0; i < n - want_keep; i++)
     {
       if (join_path (path, sizeof (path), cache_dir, name[i]) == 0)
@@ -737,23 +962,38 @@ sugg_pcache_invalidate_all (void)
 
   if (pc_up == 0)
     return SUGG_PCACHE_DISABLED;
-  removed = sweep (0);
+  removed = sweep (0, 0, (const char *) 0);
   stats.invalidations += (unsigned long) removed;
   return SUGG_PCACHE_OK;
 }
 
 /* ---- lazy loading into the databases ------------------------------ */
 
+/* The scope a command shard is stored under: one per $PATH, so two
+   shells with different $PATHs each keep their own instead of taking
+   turns to overwrite a single shard.  PATH_ID 0, "no identity", keeps
+   the unscoped name. */
+static const char *
+command_scope (unsigned int path_id, char *buf)
+{
+  if (path_id == 0)
+    return (const char *) 0;
+  sprintf (buf, "path-%08x", path_id);
+  return buf;
+}
+
 int
 sugg_pcache_load_commands (unsigned int path_id)
 {
   sugg_entry_t *items;
+  char sbuf[32];
   int count, i, added = 0, r;
 
   if (sugg_cmddb_ready () == 0)
     return SUGG_PCACHE_DISABLED;
 
-  r = sugg_pcache_read (SUGG_KIND_COMMAND, 0, &items, &count, path_id, 0);
+  r = sugg_pcache_read (SUGG_KIND_COMMAND, command_scope (path_id, sbuf),
+			&items, &count, path_id, 0);
   if (r != SUGG_PCACHE_OK)
     return r;
 
@@ -801,13 +1041,19 @@ collect_free (collect_t *c)
 }
 
 /* Keep the shard count inside its bound.  Done after a successful
-   write, so the shard just written is among those considered and the
-   bound holds however the cache is driven. */
+   write of (KIND, SCOPE), which is never itself the one removed, so the
+   bound holds however the cache is driven.  Shards of KIND_LIMITED are
+   further held to LIMIT of their own. */
 static void
-enforce_shard_bound (void)
+enforce_shard_bound (int kind, const char *scope, int kind_limited, int limit)
 {
-  int removed = sweep (SUGG_PCACHE_MAX_SHARDS);
+  char spare[SUGG_PCACHE_MAX_SCOPE + 32];
+  int removed;
 
+  sprintf (spare, "%d-%s", kind, (scope && *scope) ? scope : "_");
+  removed = sweep (SUGG_PCACHE_MAX_SHARDS, 0, spare);
+  if (kind_limited)
+    removed += sweep (limit, kind_limited, spare);
   if (removed > 0)
     stats.pruned += (unsigned long) removed;
 }
@@ -816,16 +1062,19 @@ int
 sugg_pcache_save_commands (unsigned int path_id)
 {
   collect_t c;
+  char sbuf[32];
+  const char *scope = command_scope (path_id, sbuf);
   int r;
 
   if (sugg_cmddb_ready () == 0)
     return SUGG_PCACHE_DISABLED;
   c.v = 0; c.n = c.cap = 0;
   sugg_cmddb_walk (collect_cb, &c);
-  r = sugg_pcache_write (SUGG_KIND_COMMAND, 0, c.v, c.n, path_id, 0);
+  r = sugg_pcache_write (SUGG_KIND_COMMAND, scope, c.v, c.n, path_id, 0);
   collect_free (&c);
   if (r == SUGG_PCACHE_OK)
-    enforce_shard_bound ();
+    enforce_shard_bound (SUGG_KIND_COMMAND, scope, SUGG_KIND_COMMAND,
+			 SUGG_PCACHE_MAX_COMMAND_SHARDS);
   return r;
 }
 
@@ -867,7 +1116,7 @@ sugg_pcache_save_options (const char *cmd, long cmd_mtime)
   r = sugg_pcache_write (SUGG_KIND_OPTION, cmd, c.v, c.n, 0, cmd_mtime);
   collect_free (&c);
   if (r == SUGG_PCACHE_OK)
-    enforce_shard_bound ();
+    enforce_shard_bound (SUGG_KIND_OPTION, cmd, 0, 0);
   return r;
 }
 
