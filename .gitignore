@@ -1,0 +1,53 @@
+# Build products.  ./configure and make regenerate every one of these, and
+# the generated files record absolute paths of the machine that produced
+# them, so a committed copy breaks an in-place build in any other clone.
+# Upstream-distributed generated files (configure, y.tab.c, y.tab.h,
+# parser-built) are listed in MANIFEST and stay tracked.
+
+*.o
+*.a
+
+# configure output
+Makefile
+!lib/glob/doc/Makefile
+!lib/readline/doc/Makefile
+!lib/readline/examples/Makefile
+/config.h
+/config.log
+/config.status
+/configure~
+/autom4te.cache/
+/buildconf.h
+/pathnames.h
+/stamp-h
+/examples/loadables/Makefile.inc
+/examples/loadables/Makefile.sample
+/po/Makefile.in
+/po/POTFILES
+/po/stamp-po
+/support/bash.pc
+/support/bashbug.sh
+
+# make output
+/.build
+/.made
+/bash
+/bashbug
+/bashversion
+/lsignames.h
+/mksignames
+/mksyntax
+/signames.h
+/syntax.c
+/version.h
+/stdckdint.h
+/builtins/builtext.h
+/builtins/builtins.c
+/builtins/mkbuiltins
+/builtins/pipesize.h
+/builtins/psize.aux
+/support/man2html
+/recho
+/zecho
+/printenv
+/xcase
