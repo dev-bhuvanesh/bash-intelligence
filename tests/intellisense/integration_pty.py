@@ -1005,6 +1005,16 @@ def main():
           b"touch" in plain(t.buf), t.buf)
     t.close()
     shutil.rmtree(probe, ignore_errors=True)
+    # The checks above frame the paste themselves.  A real terminal only
+    # does so once asked, and readline only asks when it can read the
+    # terminal's description: a build linked against the bundled
+    # termcap, with no /etc/termcap to read, never does, and every
+    # newline in a multi-line paste then runs as a command of its own.
+    t = Term([BASH, "--norc", "-i"], env={"HISTFILE": ""})
+    out = t.pump(0.6)
+    check("paste: the first prompt asks the terminal to frame pastes",
+          b"\x1b[?2004h" in out, out)
+    t.close()
 
     # ---- 28. description typography --------------------------------
     t = new_shell(env={"HISTFILE": ""})

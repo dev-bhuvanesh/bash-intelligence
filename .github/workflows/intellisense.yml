@@ -1,0 +1,62 @@
+# Build the shell from a clean checkout and run every IntelliSense suite.
+#
+# Nothing here relies on a build product: the tree no longer tracks any,
+# so a stale ./bash can never be what the suites exercise.
+
+name: intellisense
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      # Without a terminfo development package configure falls back to
+      # the bundled termcap, which reads an /etc/termcap that does not
+      # exist; readline then turns bracketed paste off and a multi-line
+      # paste runs line by line.  The configure step below refuses that.
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libncurses-dev
+
+      # A checkout gives files arbitrary relative ages, so make can decide
+      # that the shipped configure or parser is older than its source and
+      # try to regenerate it with autoconf or bison.  They are current.
+      - name: Mark the shipped generated files current
+        run: |
+          touch configure.ac aclocal.m4 config.h.in parse.y
+          sleep 1
+          touch configure y.tab.c y.tab.h parser-built
+
+      - name: Configure
+        run: |
+          ./configure
+          if grep -q 'using gnutermcap' config.log; then
+            echo "configure fell back to the bundled termcap" >&2
+            exit 1
+          fi
+
+      - name: Build
+        run: make -j"$(nproc)"
+
+      - name: Non-interactive output is unchanged
+        run: |
+          out=$(./bash -c 'echo $((6*7))' 2>&1)
+          test "$out" = 42
+
+      # Kernels with 32 bits of mmap randomisation break the
+      # AddressSanitizer runtime that run.sh uses for two suites.
+      - name: Allow AddressSanitizer to map its shadow memory
+        run: sudo sysctl -w vm.mmap_rnd_bits=28
+
+      - name: IntelliSense suites
+        run: sh tests/intellisense/run.sh
