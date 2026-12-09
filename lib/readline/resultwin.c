@@ -40,46 +40,58 @@
 #include "prefixidx.h"
 #include "resultwin.h"
 
-/* One buffer, grown to the largest window ever asked for and then
-   reused.  A selection on the keystroke path must not allocate, and the
-   window is bounded by what a popup can show, so a single buffer of a
-   couple of hundred pointers covers every request this will ever
-   see. */
-static const sugg_entry_t **heap = 0;
-static int heap_cap = 0;
+/* Selection works on positions in the range rather than on the entries
+   themselves.  The order is CMP's, and where CMP calls two entries
+   equal the one earlier in the range comes first.  That is a strict
+   total order, so "the best K" is the first K of one fixed sequence for
+   every K - which is what lets consecutive windows tile that sequence.
+   Ties used to be left to the heap and to qsort, which are not stable,
+   so two windows could disagree about the order of equal entries.
+
+   Two buffers, grown to the largest request ever seen and then reused:
+   the selected positions, and the window of entry pointers handed back.
+   Both are bounded by SUGG_WINDOW_MAX_RANK, never by the range. */
+static int *sel = 0;
+static int sel_cap = 0;
+static const sugg_entry_t **win = 0;
+static int win_cap = 0;
 static sugg_window_stats_t stats;
 
-/* The comparator and its argument for the current selection.  Passing
-   them through the sift helpers as parameters would mean threading two
-   extra arguments through the inner loop for no benefit; the selection
-   is not re-entrant and does not need to be. */
+/* The comparator, its argument and the range for the current selection.
+   Passing them through the sift helpers as parameters would mean
+   threading three extra arguments through the inner loop for no
+   benefit; the selection is not re-entrant and does not need to be. */
 static sugg_window_cmp_fn cur_cmp = 0;
 static void *cur_arg = 0;
+static const sugg_entry_t * const *cur_items = 0;
 
+/* Negative when position I sorts before position J. */
 static int
-worse (const sugg_entry_t *a, const sugg_entry_t *b)
+order (int i, int j)
 {
+  int c;
+
   stats.comparisons++;
-  return cur_cmp (a, b, cur_arg) > 0;	/* a sorts after b */
+  c = cur_cmp (cur_items[i], cur_items[j], cur_arg);
+  if (c != 0)
+    return c;
+  return (i < j) ? -1 : (i > j);
 }
 
-/* A max-heap on "sorts later", so the root is the worst entry currently
-   held - the one a better candidate displaces. */
+/* A max-heap on "sorts later", so the root is the worst position
+   currently held - the one a better candidate displaces. */
 static void
 sift_up (int i)
 {
   while (i > 0)
     {
-      int parent = (i - 1) / 2;
+      int parent = (i - 1) / 2, t;
 
-      if (worse (heap[i], heap[parent]) == 0)
+      if (order (sel[i], sel[parent]) <= 0)
 	break;
-      {
-	const sugg_entry_t *t = heap[i];
-
-	heap[i] = heap[parent];
-	heap[parent] = t;
-      }
+      t = sel[i];
+      sel[i] = sel[parent];
+      sel[parent] = t;
       i = parent;
     }
 }
@@ -89,20 +101,17 @@ sift_down (int i, int n)
 {
   for (;;)
     {
-      int l = 2 * i + 1, r = l + 1, big = i;
+      int l = 2 * i + 1, r = l + 1, big = i, t;
 
-      if (l < n && worse (heap[l], heap[big]))
+      if (l < n && order (sel[l], sel[big]) > 0)
 	big = l;
-      if (r < n && worse (heap[r], heap[big]))
+      if (r < n && order (sel[r], sel[big]) > 0)
 	big = r;
       if (big == i)
 	break;
-      {
-	const sugg_entry_t *t = heap[i];
-
-	heap[i] = heap[big];
-	heap[big] = t;
-      }
+      t = sel[i];
+      sel[i] = sel[big];
+      sel[big] = t;
       i = big;
     }
 }
@@ -110,23 +119,64 @@ sift_down (int i, int n)
 static int
 cmp_for_sort (const void *a, const void *b)
 {
-  const sugg_entry_t *ea = *(const sugg_entry_t *const *) a;
-  const sugg_entry_t *eb = *(const sugg_entry_t *const *) b;
+  return order (*(const int *) a, *(const int *) b);
+}
 
-  stats.comparisons++;
-  return cur_cmp (ea, eb, cur_arg);
+static int
+cmp_position (const void *a, const void *b)
+{
+  int x = *(const int *) a, y = *(const int *) b;
+
+  return (x < y) ? -1 : (x > y);
 }
 
 static void
-ensure_cap (int n)
+ensure_sel (int n)
 {
-  if (n <= heap_cap)
+  if (n <= sel_cap)
     return;
-  heap_cap = heap_cap ? heap_cap : 32;
-  while (heap_cap < n)
-    heap_cap *= 2;
-  heap = (const sugg_entry_t **)
-	 xrealloc (heap, (size_t) heap_cap * sizeof (const sugg_entry_t *));
+  sel_cap = sel_cap ? sel_cap : 32;
+  while (sel_cap < n)
+    sel_cap *= 2;
+  sel = (int *) xrealloc (sel, (size_t) sel_cap * sizeof (int));
+}
+
+static void
+ensure_win (int n)
+{
+  if (n <= win_cap)
+    return;
+  win_cap = win_cap ? win_cap : 32;
+  while (win_cap < n)
+    win_cap *= 2;
+  win = (const sugg_entry_t **)
+	xrealloc (win, (size_t) win_cap * sizeof (const sugg_entry_t *));
+}
+
+/* Leave the best WANT positions of the TOTAL in the range at the front
+   of SEL, in order.  A candidate that loses to the worst one held costs
+   exactly one comparison, which is why a large range stays cheap: most
+   of it never moves. */
+static void
+select_best (int want, int total)
+{
+  int i;
+
+  ensure_sel (want);
+  for (i = 0; i < want; i++)
+    {
+      sel[i] = i;
+      sift_up (i);
+    }
+  for (i = want; i < total; i++)
+    if (order (i, sel[0]) < 0)
+      {
+	sel[0] = i;
+	sift_down (0, want);
+      }
+  stats.candidates += (unsigned long) total;
+  if (want > 1)
+    qsort (sel, (size_t) want, sizeof (int), cmp_for_sort);
 }
 
 int
@@ -139,9 +189,12 @@ sugg_window_init (void)
 void
 sugg_window_shutdown (void)
 {
-  xfree (heap);
-  heap = (const sugg_entry_t **) 0;
-  heap_cap = 0;
+  xfree (sel);
+  sel = (int *) 0;
+  sel_cap = 0;
+  xfree (win);
+  win = (const sugg_entry_t **) 0;
+  win_cap = 0;
 }
 
 int
@@ -149,7 +202,7 @@ sugg_window_select (const sugg_index_range_t *range, sugg_window_cmp_fn cmp,
 		    void *arg, int offset, int max,
 		    sugg_result_window_t *out)
 {
-  int total, want, i, n;
+  int total, want, i, n, pos, k, skip;
 
   if (out == 0)
     return SUGG_WINDOW_ERR;
@@ -171,18 +224,10 @@ sugg_window_select (const sugg_index_range_t *range, sugg_window_cmp_fn cmp,
   if (total <= 0 || max == 0 || offset >= total)
     return SUGG_WINDOW_OK;	/* an empty window is a real answer */
 
-  /* No ordering asked for, or an ordering that cannot be produced
-     within a bounded buffer: hand back a slice of the range as it
-     stands.  Nothing is selected, nothing is copied, and the caller
-     reads straight out of the index.
-
-     The second case is a deep scroll.  Ranking position 100000 would
-     need the best 100008 entries held at once, which is neither bounded
-     nor what a popup showing eight rows is asking for; falling back
-     keeps the promise in the name of this file.  The comparison is
-     written so OFFSET+MAX is never evaluated, which is also what stops
-     it overflowing. */
-  if (cmp == 0 || offset > SUGG_WINDOW_MAX_RANK - max)
+  /* No ordering asked for: hand back a slice of the range as it stands.
+     Nothing is selected, nothing is copied, and the caller reads
+     straight out of the index. */
+  if (cmp == 0)
     {
       n = total - offset;
       if (n > max)
@@ -194,53 +239,71 @@ sugg_window_select (const sugg_index_range_t *range, sugg_window_cmp_fn cmp,
       return SUGG_WINDOW_OK;
     }
 
-  /* Everything up to the end of the window has to be selected, because
-     the window starts at OFFSET and the entries before it decide what
-     lands in it. */
-  want = offset + max;
-  if (want > total)
-    want = total;
-
   cur_cmp = cmp;
   cur_arg = arg;
-  ensure_cap (want);
+  cur_items = range->items;
+  ensure_win (max);
 
-  /* Fill the heap with the first WANT, then let each remaining
-     candidate displace the current worst only if it beats it.  A
-     candidate that loses costs exactly one comparison, which is why a
-     large range stays cheap: most of it never moves. */
-  for (i = 0; i < want; i++)
+  /* Everything up to the end of the window has to be selected, because
+     the window starts at OFFSET and the entries before it decide what
+     lands in it.  The comparison is written so OFFSET+MAX is never
+     evaluated past the bound, which is also what stops it overflowing. */
+  if (offset <= SUGG_WINDOW_MAX_RANK - max)
     {
-      heap[i] = range->items[i];
-      sift_up (i);
+      want = offset + max;
+      if (want > total)
+	want = total;
+      select_best (want, total);
+      n = want - offset;
+      for (i = 0; i < n; i++)
+	win[i] = range->items[sel[offset + i]];
     }
-  for (i = want; i < total; i++)
+  else
     {
-      stats.comparisons++;
-      if (cur_cmp (range->items[i], heap[0], cur_arg) < 0)
+      /* A deep scroll.  Ranking position 100000 would need the best
+	 100008 entries held at once, which is neither bounded nor what a
+	 popup showing eight rows is asking for.  So the order has two
+	 parts: the best SUGG_WINDOW_MAX_RANK entries ranked, then every
+	 other entry in range order.  The deep region used to be a plain
+	 slice of the range, which repeats entries the ranked part already
+	 showed and skips others: scrolling through 6000 commands showed
+	 904 of them twice.  Finding "every other entry" needs the ranked
+	 set, so this costs one bounded selection, never a buffer that
+	 grows with OFFSET. */
+      k = SUGG_WINDOW_MAX_RANK;
+      if (k > total)
+	k = total;
+      select_best (k, total);
+      n = 0;
+      for (i = offset; i < k && n < max; i++)
+	win[n++] = range->items[sel[i]];
+
+      /* The rest of the window comes from the unranked part.  Sorting
+	 the ranked positions lets one pass over the range skip them. */
+      qsort (sel, (size_t) k, sizeof (int), cmp_position);
+      skip = (offset > k) ? offset - k : 0;
+      for (pos = 0, i = 0; pos < total && n < max; pos++)
 	{
-	  heap[0] = range->items[i];
-	  sift_down (0, want);
+	  while (i < k && sel[i] < pos)
+	    i++;
+	  if (i < k && sel[i] == pos)
+	    continue;		/* already shown in the ranked part */
+	  if (skip > 0)
+	    {
+	      skip--;
+	      continue;
+	    }
+	  win[n++] = range->items[pos];
 	}
     }
-  stats.candidates += (unsigned long) total;
 
-  /* WANT entries, unordered among themselves.  Sorting them is over the
-     window, not the range. */
-  if (want > 1)
-    qsort (heap, (size_t) want, sizeof (const sugg_entry_t *), cmp_for_sort);
-
-  n = want - offset;
-  if (n < 0)
-    n = 0;
-  if (n > max)
-    n = max;
-  out->items = &heap[offset];
+  out->items = win;
   out->count = n;
   stats.emitted += (unsigned long) n;
 
   cur_cmp = 0;
   cur_arg = 0;
+  cur_items = 0;
   return SUGG_WINDOW_OK;
 }
 

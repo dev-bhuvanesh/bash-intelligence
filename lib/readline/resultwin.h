@@ -59,10 +59,14 @@
 
 /* Ranking [OFFSET, OFFSET+MAX) requires knowing the best OFFSET+MAX
    entries, so the selection buffer scales with how far down the window
-   sits, not with the window.  Past this bound the ranked path would
-   stop being bounded, so it degrades to the range's own order for that
-   region: still correct, still copying nothing, and the memory stays
-   flat.  This is also the overflow guard on OFFSET+MAX. */
+   sits, not with the window.  This bound caps it: only the best
+   SUGG_WINDOW_MAX_RANK entries are ranked, and every other entry follows
+   them in the range's own order.  Windows at any offset are slices of
+   that one sequence, so scrolling shows each entry exactly once, and the
+   memory stays flat.  This is also the overflow guard on OFFSET+MAX.
+
+   Where CMP calls two entries equal, the one earlier in the range comes
+   first, so every window agrees on the order of equal entries. */
 #define SUGG_WINDOW_MAX_RANK	4096
 
 /* Ordering for selection: negative when A should appear before B.

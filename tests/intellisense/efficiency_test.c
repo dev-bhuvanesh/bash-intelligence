@@ -361,6 +361,17 @@ by_priority (const sugg_entry_t *a, const sugg_entry_t *b, void *arg)
   return strcmp (a->name, b->name);
 }
 
+/* Any fixed order of entry addresses, so copies of one entry sort next
+   to each other. */
+static int
+cmp_ptr (const void *a, const void *b)
+{
+  const char *x = (const char *) *(const sugg_entry_t *const *) a;
+  const char *y = (const char *) *(const sugg_entry_t *const *) b;
+
+  return (x < y) ? -1 : (x > y);
+}
+
 /* The same ordering as by_priority, in the shape qsort wants, so the
    comparison below measures the two strategies and not two different
    comparators. */
@@ -994,9 +1005,10 @@ test_bounded_hardening (void)
 	   && w.items[0] == dup[0] && w.items[7] == dup[0]);
   }
 
-  /* A deep scroll falls back to range order rather than allocating a
-     buffer proportional to the offset.  This needs a range longer than
-     the ranking bound, or the request is simply past the end. */
+  /* A deep scroll ranks only the best SUGG_WINDOW_MAX_RANK and shows
+     the rest after them in range order, rather than allocating a buffer
+     proportional to the offset.  This needs a range longer than the
+     ranking bound, or the request is simply past the end. */
   for (i = 1000; i < 6000; i++)
     {
       sprintf (nm, "cmd%04d", i);
@@ -1007,13 +1019,56 @@ test_bounded_hardening (void)
   CHECK ("window: a range longer than the ranking bound",
 	 range.count == 6000 && range.count > SUGG_WINDOW_MAX_RANK);
 
-  sugg_window_reset_stats ();
-  CHECK ("window: a deep offset still answers",
-	 sugg_window_select (&range, by_priority, 0, SUGG_WINDOW_MAX_RANK + 10,
-			     8, &w) == SUGG_WINDOW_OK && w.count == 8);
-  sugg_window_stats (&s);
-  CHECK ("window: and did it without ranking a huge prefix",
-	 s.shortcuts == 1 && s.comparisons == 0);
+  sugg_window_select (&range, by_priority, 0, 0, 8, &w);
+  {
+    size_t before = mem_live;
+
+    CHECK ("window: a deep offset still answers",
+	   sugg_window_select (&range, by_priority, 0,
+			       SUGG_WINDOW_MAX_RANK + 10, 8, &w)
+	   == SUGG_WINDOW_OK && w.count == 8);
+    CHECK ("window: and its memory is bounded by the ranking bound",
+	   mem_live - before
+	   <= 2 * SUGG_WINDOW_MAX_RANK * sizeof (int) + 4096);
+  }
+
+  /* Scrolling the whole range one window at a time must show every
+     entry exactly once.  The deep region used to be a plain slice of
+     the range, which repeated entries the ranked part had already shown
+     and skipped others: 904 duplicates over these 6000. */
+  {
+    const sugg_entry_t **seen;
+    const sugg_entry_t *prev;
+    int off, j, shown, dups, ordered;
+
+    seen = (const sugg_entry_t **) malloc (6000 * sizeof (*seen));
+    shown = dups = 0;
+    ordered = 1;
+    prev = 0;
+    for (off = 0; off < range.count; off += 8)
+      {
+	if (sugg_window_select (&range, by_priority, 0, off, 8, &w)
+	    != SUGG_WINDOW_OK || w.count == 0)
+	  break;
+	for (j = 0; j < w.count && shown < 6000; j++)
+	  {
+	    if (shown < SUGG_WINDOW_MAX_RANK && prev
+		&& by_priority (prev, w.items[j], 0) > 0)
+	      ordered = 0;
+	    prev = w.items[j];
+	    seen[shown++] = w.items[j];
+	  }
+      }
+    qsort (seen, (size_t) shown, sizeof (*seen), cmp_ptr);
+    for (j = 1; j < shown; j++)
+      if (seen[j] == seen[j - 1])
+	dups++;
+    CHECK ("window: scrolling the whole range shows every entry once",
+	   shown == 6000 && dups == 0);
+    CHECK ("window: and the ranked part comes out in ranked order",
+	   ordered);
+    free (seen);
+  }
 
   /* Boundary either side of the ranking bound. */
   sugg_window_reset_stats ();
@@ -1024,13 +1079,17 @@ test_bounded_hardening (void)
   sugg_window_stats (&s);
   CHECK ("window: and really did rank it",
 	 s.shortcuts == 0 && s.comparisons > 0);
-  sugg_window_reset_stats ();
-  CHECK ("window: just outside it falls back",
-	 sugg_window_select (&range, by_priority, 0,
-			     SUGG_WINDOW_MAX_RANK - 7, 8, &w)
-	 == SUGG_WINDOW_OK
-	 && (sugg_window_stats (&s), s.shortcuts == 1
-	     && s.comparisons == 0));
+  {
+    const sugg_entry_t *inside;
+
+    sugg_window_select (&range, by_priority, 0,
+			SUGG_WINDOW_MAX_RANK - 8, 8, &w);
+    inside = w.items[1];
+    CHECK ("window: just outside it continues the same order",
+	   sugg_window_select (&range, by_priority, 0,
+			       SUGG_WINDOW_MAX_RANK - 7, 8, &w)
+	   == SUGG_WINDOW_OK && w.count == 8 && w.items[0] == inside);
+  }
 
   /* Integer boundaries must not overflow into a negative want. */
   CHECK ("window: an enormous offset is handled, not overflowed",
