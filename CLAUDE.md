@@ -3,8 +3,9 @@
 Guidance for Claude Code (claude.ai/code) working in this repository.
 
 This file describes the project **as it actually is on disk**. Every claim
-here was checked against the source on 2026-12-09. If you change
-behaviour, update this file in the same session.
+here was checked against the source on 2026-12-09, and again on
+2026-12-13 wherever later changes touched it. If you change behaviour,
+update this file in the same session.
 
 ---
 

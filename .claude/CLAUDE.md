@@ -7,9 +7,10 @@ the feature is and why. This file is the **operating manual** — how to
 build, change, verify and not break it.
 
 Every factual claim here was checked against the working tree on
-**2026-12-09** and carries a `file:line` anchor where one applies. Anchors
-rot. If one does not resolve, re-verify before trusting the sentence around
-it, and fix the anchor in the same session.
+**2026-12-09**, and again on **2026-12-13** wherever later changes touched
+it, and carries a `file:line` anchor where one applies. Anchors rot. If one
+does not resolve, re-verify before trusting the sentence around it, and fix
+the anchor in the same session.
 
 ---
 
@@ -36,7 +37,7 @@ because "nothing calls it".
 
 ## 1. Ground truth
 
-State of this checkout, verified 2026-12-09.
+State of this checkout, verified 2026-12-13.
 
 | Fact | Value |
 |---|---|
@@ -231,7 +232,7 @@ the suites as `$INTELLISENSE_TEST_TMP`.
 > additions). It used to carry seven duplicated lists, which caused two
 > build breaks in a single session. Do not reintroduce per-suite lists.
 
-The same run passes in CI on `ubuntu-24.04` (run `48278529395`, all 14
+The same run passes in CI on `ubuntu-24.04` (run `49127792764`, all 15
 runs green).
 
 ### Upstream regression suite

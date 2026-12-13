@@ -317,7 +317,7 @@ each source file. That is how `upstream-bash-5.3.sha256` was made.
 
 **T1. `sh tests/intellisense/run.sh` runs 13 suites — 15 runs with the
 two sanitizer passes — 1,394 assertions.** *(verified 2026-12-13,
-locally)*
+locally and in CI run `49127792764`)*
 
 | Suite | Count |
 |---|---|
