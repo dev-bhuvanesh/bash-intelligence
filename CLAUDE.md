@@ -10,7 +10,8 @@ behaviour, update this file in the same session.
 
 ## Project overview
 
-This is **GNU Bash 5.3 source** with two custom features grafted on.
+This is **GNU Bash 5.3 source**, at patch level 0, with two custom
+features grafted on.
 The base commit is `005ba84 "BASE: Bash 5.3 project"`, which already
 contained the whole Phase-0 feature; everything after it was added in
 later sessions.
@@ -33,9 +34,12 @@ that is not interactive — and both self-disable cleanly.
 
 Only **five** upstream tracked files differ from vanilla: four build and
 shell files, plus `MANIFEST`, which lists the new files. Everything else
-is net-new files. The base commit already carries the Phase-0 edits to
-them, so git alone cannot show the whole graft (see Known issues); what
-later sessions changed in them is:
+is net-new files. `tests/intellisense/upstream_diff.py` checks exactly
+that on every run, against the SHA-256 of every file in the upstream
+release (`tests/intellisense/upstream-bash-5.3.sha256`, whose header
+records how it was obtained and verified). The base commit already
+carries the Phase-0 edits to these files, so git alone cannot show the
+whole graft; what later sessions changed in them is:
 
 ```sh
 git diff 005ba84 -- bashline.c Makefile.in builtins/Makefile.in \
@@ -354,23 +358,24 @@ Build products are ignored by `.gitignore`. Never `git add` them.
 sh tests/intellisense/run.sh
 ```
 
-**Twelve suites — fourteen runs, counting the two sanitizer passes —
-1,366 assertions**, all must pass:
+**Thirteen suites — fifteen runs, counting the two sanitizer passes —
+1,394 assertions**, all must pass:
 
 | Suite | Count | Covers |
 |---|---|---|
-| `integration_pty.py` | 175 | the live shell over a pseudo-terminal |
+| `integration_pty.py` | 179 | the live shell over a pseudo-terminal |
 | `incremental_test.c` | 155 | change detection, targeting, consistency |
 | `datalayer_test.c` | 149 | model, store, databases, versioning |
 | `efficiency_test.c` | 132 | dedup, lazy resolution, bounded retrieval (+ sanitizer run) |
 | `pcache_test.c` | 131 | on-disk storage, validation, atomic writes, file safety |
+| `unit_bench.c` | 98 | matcher, dircache, stamps, LRU, ranking, fuzzy, descriptions, context, mounts |
 | `cache_test.c` | 89 | lookup, metadata, size, LRU eviction |
-| `unit_bench.c` | 88 | matcher, dircache, stamps, LRU, ranking, fuzzy, descriptions, context |
 | `prefixidx_test.c` | 83 | command / option / directory indexes |
 | `lifetime_test.c` | 75 | ownership, use-after-free, observers (+ sanitizer run) |
 | `pkgmgr_test.c` | 45 | `pkg` backend command strings, quoting, sudo placement |
-| `pkg_builtin_test.py` | 23 | the `pkg` builtin with stand-in package tools |
+| `pkg_builtin_test.py` | 28 | the `pkg` builtin with stand-in package tools |
 | `tables_lint.py` | 14 | the description tables' data |
+| `upstream_diff.py` | 9 | every upstream file present, only the five of the graft changed |
 
 `run.sh` builds every binary and fixture in one private `mktemp -d`
 directory (exported as `$INTELLISENSE_TEST_TMP`), runs every suite even
@@ -580,9 +585,16 @@ stale text.
    *said*. Its module table still lists `cheats.c/.h`, which no longer
    exists. Read it for rationale; do not read it as current state, and
    do not rewrite it — editing a transcript falsifies the record.
-2. **No vendor baseline.** The base commit mixes upstream code with the
-   Phase-0 feature, so the difference from upstream can only be audited
-   against a separately obtained Bash 5.3 tarball.
+2. **Upstream's official patches are not applied.** The tree is Bash 5.3
+   at patch level 0. Upstream has since issued `bash53-001` to `-009`
+   (the set Ubuntu 26.04 ships), fixing among others a segfault on
+   Ctrl+C during a reverse i-search (009), a crash on restoring a
+   signal's default disposition in a subshell (005), and redirections
+   of a no-fork command substitution that act on the enclosing command
+   (007). Applying them edits core shell and readline files and moves
+   the baseline, so it is the owner's call; the manifest that
+   `upstream_diff.py` reads would then be regenerated from the patched
+   release.
 3. **The unwired modules still need their integration design.** Two
    decisions are open: every database add is mirrored into a live
    prefix index's sorted array with a `memmove`, so reloading n records

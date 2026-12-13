@@ -149,6 +149,7 @@ suite pkgmgr     "$CC_PKG" "$here/pkgmgr_test.c" pkgmgr.c
 
 if command -v python3 >/dev/null 2>&1; then
   step tables_lint python3 "$here/tables_lint.py" lib/readline/descriptions.c
+  step upstream_diff python3 "$here/upstream_diff.py" "$top"
   if [ -x "$top/bash" ]; then
     step integration_pty python3 "$here/integration_pty.py" "$top/bash"
     step pkg_builtin python3 "$here/pkg_builtin_test.py" "$top/bash"
@@ -161,10 +162,10 @@ if command -v python3 >/dev/null 2>&1; then
   fi
 else
   echo
-  echo "python3 not found: tables_lint, integration_pty and pkg_builtin" \
-       "did not run"
-  failed=$((failed + 3))
-  failures="$failures tables_lint integration_pty pkg_builtin"
+  echo "python3 not found: tables_lint, upstream_diff, integration_pty" \
+       "and pkg_builtin did not run"
+  failed=$((failed + 4))
+  failures="$failures tables_lint upstream_diff integration_pty pkg_builtin"
 fi
 
 echo

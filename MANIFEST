@@ -1741,6 +1741,8 @@ tests/intellisense/pkgmgr_test.c	f
 tests/intellisense/integration_pty.py	f
 tests/intellisense/pkg_builtin_test.py	f
 tests/intellisense/tables_lint.py	f
+tests/intellisense/upstream_diff.py	f
+tests/intellisense/upstream-bash-5.3.sha256	f
 tests/intellisense/vtscreen.py	f
 #examples/scripts.v2/PERMISSION	f
 #examples/scripts.v2/README	f

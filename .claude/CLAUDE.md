@@ -41,7 +41,8 @@ State of this checkout, verified 2026-12-09.
 | Fact | Value |
 |---|---|
 | Remote | `origin` = GitHub `dev-bhuvanesh/bash-intelligence` (`main` plus working branches) |
-| Base | GNU Bash 5.3 upstream, commit `005ba84` |
+| Base | GNU Bash 5.3 upstream, patch level 0, commit `005ba84` |
+| Upstream check | `tests/intellisense/upstream_diff.py`: every upstream file present, only the five of §5 differ, against `upstream-bash-5.3.sha256` |
 | Tracked build products | **None** since `698dddc`; `.gitignore` covers them |
 | Configured / built? | Not in a fresh clone — run `./configure && make` first ([§3](#3-build)) |
 | `.termlib/` | tracked `libtinfo.so` symlink, the link-time shim of [§3.1](#31-terminfo-is-load-bearing) |
@@ -193,23 +194,24 @@ autoconf or bison in a fresh clone.
 sh tests/intellisense/run.sh
 ```
 
-**12 suites, 14 runs (two sanitizer passes), 1,366 assertions**, all must
+**13 suites, 15 runs (two sanitizer passes), 1,394 assertions**, all must
 pass:
 
 | Suite | Count | Covers |
 |---|---|---|
-| `integration_pty.py` | 175 | the live shell over a pseudo-terminal |
+| `integration_pty.py` | 179 | the live shell over a pseudo-terminal |
 | `incremental_test.c` | 155 | change detection, targeting, consistency |
 | `datalayer_test.c` | 149 | model, store, databases, versioning |
 | `efficiency_test.c` | 132 | dedup, lazy resolution, bounded retrieval |
 | `pcache_test.c` | 131 | on-disk storage, validation, atomic writes, file safety |
+| `unit_bench.c` | 98 | matcher, dircache, stamps, LRU, ranking, fuzzy, descriptions, context, mounts |
 | `cache_test.c` | 89 | lookup, metadata, size, LRU eviction |
-| `unit_bench.c` | 88 | matcher, dircache, stamps, LRU, ranking, fuzzy, descriptions, context |
 | `prefixidx_test.c` | 83 | command / option / directory indexes |
 | `lifetime_test.c` | 75 | ownership, use-after-free, observers |
 | `pkgmgr_test.c` | 45 | `pkg` backend command strings |
-| `pkg_builtin_test.py` | 23 | the `pkg` builtin with stand-in package tools |
+| `pkg_builtin_test.py` | 28 | the `pkg` builtin with stand-in package tools |
 | `tables_lint.py` | 14 | the description tables' data |
+| `upstream_diff.py` | 9 | every upstream file present, only the five of §5 changed |
 
 `run.sh` also re-runs `lifetime` and `efficiency` under
 **AddressSanitizer + UndefinedBehaviorSanitizer** when available. Without
@@ -395,7 +397,8 @@ line appears from its **4th** use. Intended, and covered by tests.
 
 ### Integration points into unmodified shell code
 
-Five upstream tracked files differ from vanilla:
+Five upstream tracked files differ from vanilla, and `upstream_diff.py`
+fails if any other does:
 
 | File | What was added |
 |---|---|
@@ -519,7 +522,11 @@ Recorded so nobody rediscovers them.
 2. **`OLD_CHAT_CONTEXT.md` is a `[CHAT]`-tagged transcript**, not an
    inventory. Its module table still lists `cheats.c`. Read it for
    rationale; do not read it as current state, and do not rewrite it.
-3. **Integration of §5.2 has open design questions**: a live prefix index
+3. **Upstream's official patches `bash53-001` to `-009` are not
+   applied.** They fix real bugs, a readline segfault among them, but
+   edit core files and move the baseline; the owner decides. See the
+   root CLAUDE.md, known issue 2.
+4. **Integration of §5.2 has open design questions**: a live prefix index
    mirrors every database add with a `memmove`, so a bulk reload is
    O(n²) and needs a reload protocol; `pcache.c` and `lazydesc.c` need a
    point between commands, outside redisplay, at which to write and

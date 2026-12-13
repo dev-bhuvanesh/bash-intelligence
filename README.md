@@ -179,9 +179,10 @@ cd tests && sh run-all              # upstream Bash regression suite
 ```
 
 `tests/intellisense/` contains C unit and benchmark suites, a lint for the
-description tables, tests for `pkg`, and `integration_pty.py`, which drives
-the built shell through a pseudo-terminal and checks both the output bytes
-and what the screen shows. `run.sh` runs every suite even after a failure,
+description tables, tests for `pkg`, a check that no upstream Bash file
+differs beyond the five the feature needs, and `integration_pty.py`, which
+drives the built shell through a pseudo-terminal and checks both the output
+bytes and what the screen shows. `run.sh` runs every suite even after a failure,
 prints a summary, and reruns the memory-lifetime and efficiency suites
 under AddressSanitizer and UndefinedBehaviorSanitizer when they are
 available. GitHub Actions builds a clean checkout and runs all of it on

@@ -6,7 +6,7 @@ INSTALL describes upstream Bash's own build in full.
 BUILD:
     ./configure
     make
-    sh tests/intellisense/run.sh     (ends with "14 suites passed, 0 failed")
+    sh tests/intellisense/run.sh     (ends with "15 suites passed, 0 failed")
 
 configure must find a terminfo library.  If it reports "using gnutermcap",
 bracketed paste will be off and a pasted multi-line block runs line by

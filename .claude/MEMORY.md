@@ -64,10 +64,14 @@ There is no `intellisense/` subdirectory. `SUGGOBJ`
 (`lib/readline/Makefile.in:117-118`) lists 22 objects, flat: 11 active,
 11 unwired.
 
-**S4. Five upstream files differ from vanilla.** *(verified 2026-12-09)*
-`bashline.c`, `Makefile.in`, `builtins/Makefile.in`,
+**S4. Five upstream files differ from vanilla.** *(verified 2026-12-13
+against the release)* `bashline.c`, `Makefile.in`, `builtins/Makefile.in`,
 `lib/readline/Makefile.in` and, since `2c18b7c`, `MANIFEST` (without the
-feature's files a `support/mkclone` tree could not build).
+feature's files a `support/mkclone` tree could not build). Every change
+in them is an addition; the only `-` lines are upstream lines that
+gained a continuation backslash. `upstream_diff.py` enforces it. The
+base commit `005ba84` matched the release on every other file,
+autoconf leftovers included, so it was made from the real tarball.
 
 ---
 
@@ -300,28 +304,36 @@ its read-only-directory check and adds ownership checks instead, and says
 so. Counts happen to come out equal (131 both as root here and as the
 `runner` user in CI).
 
+**E5. GNU hosts are unreachable from cloud sessions; Ubuntu's archive is
+not.** *(2026-12-13)* ftp.gnu.org and its mirrors are refused by the
+proxy. archive.ubuntu.com serves files over HTTPS (directory listings
+answer 403), and the container's `ubuntu-archive-keyring.gpg` verifies
+`dists/*/InRelease`, whose hashes pin `Sources.xz`, whose hashes pin
+each source file. That is how `upstream-bash-5.3.sha256` was made.
+
 ---
 
 ## T — Tests
 
-**T1. `sh tests/intellisense/run.sh` runs 12 suites — 14 runs with the
-two sanitizer passes — 1,366 assertions.** *(verified 2026-12-09, locally
-and in CI run `48278529395`)*
+**T1. `sh tests/intellisense/run.sh` runs 13 suites — 15 runs with the
+two sanitizer passes — 1,394 assertions.** *(verified 2026-12-13,
+locally)*
 
 | Suite | Count |
 |---|---|
-| `integration_pty.py` | 175 |
+| `integration_pty.py` | 179 |
 | `incremental_test.c` | 155 |
 | `datalayer_test.c` | 149 |
 | `efficiency_test.c` | 132 (+132 sanitized) |
 | `pcache_test.c` | 131 |
+| `unit_bench.c` | 98 |
 | `cache_test.c` | 89 |
-| `unit_bench.c` | 88 |
 | `prefixidx_test.c` | 83 |
 | `lifetime_test.c` | 75 (+75 sanitized) |
 | `pkgmgr_test.c` | 45 |
-| `pkg_builtin_test.py` | 23 |
+| `pkg_builtin_test.py` | 28 |
 | `tables_lint.py` | 14 |
+| `upstream_diff.py` | 9 |
 
 **T2. `run.sh` has ONE shared source list.** `DATA_SRC` plus per-layer
 additions. It used to have seven duplicated lists, and that duplication
@@ -425,3 +437,11 @@ an expanding caller unquotes the string); a mutant without either fails
 `pkg_builtin_test.py`. A function the user deliberately `export -f`s is
 part of the environment, like `PATH`, and still reaches the command when
 `/bin/sh` is bash.
+
+**O7. Upstream's official patches are not applied.** *(opened
+2026-12-13)* The tree is 5.3 patch level 0; `bash53-001` to `-009`
+exist (Ubuntu 26.04 ships them), including a readline segfault on
+Ctrl+C in reverse i-search (009). Applying them touches core files,
+so the owner decides. If applied, regenerate
+`tests/intellisense/upstream-bash-5.3.sha256` from the patched release
+(E5 says how to get a verified copy).

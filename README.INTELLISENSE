@@ -443,6 +443,11 @@ is non-zero if anything failed.  It needs a built ./bash and python3.
   * pkgmgr_test.c, pkg_builtin_test.py
                         the pkg backend's command strings, and the
                         builtin driven with stand-in package tools
+  * upstream_diff.py    the tree against upstream Bash 5.3: every
+                        upstream file present, and only the five that
+                        build and start the feature changed
+                        (upstream-bash-5.3.sha256 says where the
+                        hashes come from)
 
   The not-yet-connected modules have their own suites in the same
   directory - data layer, in-memory cache, persistent cache, prefix
