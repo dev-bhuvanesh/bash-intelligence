@@ -415,7 +415,13 @@ counted; `cd src;make` credited a directory called `src;make`. Now
 position, prefix words included, and the directory of any `SUGG_ARG_DIR`
 command (`cd`, `pushd`, `rmdir`) ends at the operator that ends it.
 
-**O6. `pkg` runs probes and commands in the caller's shell.** *(opened
-2026-12-09)* Aliases and functions apply to them. Running them as separate
-processes, or moving `pkg` out of the shell binary, was judged too large
-for the remediation.
+**O6. Closed 2026-12-13.** `pkg` ran its probes and commands through
+`parse_and_execute` in the caller's shell, so `alias apt-get=nala` or a
+function named `sudo` changed what ran after the confirmation. Each now
+runs as `/bin/sh -c CMD`, built the way the `command` builtin builds its
+own: words already split, `CMD_INHIBIT_EXPANSION`, `CMD_NO_FUNCTIONS`.
+Both flags are load-bearing (bash runs a function named `/bin/sh`, and
+an expanding caller unquotes the string); a mutant without either fails
+`pkg_builtin_test.py`. A function the user deliberately `export -f`s is
+part of the environment, like `PATH`, and still reaches the command when
+`/bin/sh` is bash.

@@ -425,7 +425,7 @@ shell files.
 | File | Responsibility |
 |---|---|
 | [pkgmgr.c](../pkgmgr.c) (1281 lines) | backend: manager detection, name resolution, command builders, vendor recipes. **Executes nothing** — every function returns a string |
-| [builtins/pkg.def](../builtins/pkg.def) (756 lines) | the builtin: argument parsing (`-y`, `-n`), the confirmation gate, dispatch. The **only** place a command runs, via `parse_and_execute()` ([:122](../builtins/pkg.def#L122)). `-n` runs nothing, probes included; probes suspend `errexit` and the `ERR` trap |
+| [builtins/pkg.def](../builtins/pkg.def) (756 lines) | the builtin: argument parsing (`-y`, `-n`), the confirmation gate, dispatch. The **only** place a command runs: `run_command()` ([:132](../builtins/pkg.def#L132)) hands the executor `/bin/sh -c CMD` already split and unexpanded, with function lookup off, so the caller's aliases and functions never apply. `-n` runs nothing, probes included; probes suspend `errexit` and the `ERR` trap |
 | external `ls` | system GNU Coreutils command selected through `PATH`; IntelliSense only suggests it and its curated flags |
 
 Backends: `PKG_APT`, `PKG_DNF`, `PKG_YUM`, `PKG_PACMAN`, `PKG_ZYPPER`,
@@ -519,9 +519,7 @@ Recorded so nobody rediscovers them.
 2. **`OLD_CHAT_CONTEXT.md` is a `[CHAT]`-tagged transcript**, not an
    inventory. Its module table still lists `cheats.c`. Read it for
    rationale; do not read it as current state, and do not rewrite it.
-3. **`pkg` probes and commands run in the caller's shell**, with its
-   aliases and functions. Separate processes would be a larger change.
-4. **Integration of §5.2 has open design questions**: a live prefix index
+3. **Integration of §5.2 has open design questions**: a live prefix index
    mirrors every database add with a `memmove`, so a bulk reload is
    O(n²) and needs a reload protocol; `pcache.c` and `lazydesc.c` need a
    point between commands, outside redisplay, at which to write and

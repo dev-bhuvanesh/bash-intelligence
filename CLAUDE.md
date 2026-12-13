@@ -178,7 +178,7 @@ suites.
 | File | Responsibility |
 |---|---|
 | `pkgmgr.c/.h` | All backend logic: package-manager detection, name resolution, command builders, third-party repo recipes, snap "download database". **Executes nothing** — every function returns a string. |
-| `builtins/pkg.def` | The builtin wrapper: argument parsing (`-y`, `-n`), printing the resolved command, the confirmation prompt, and dispatch. The **only** place a command is run, via `parse_and_execute()`. A dry run (`-n`) runs nothing at all, probes included; probes run with `errexit` and the `ERR` trap suspended, as the condition of an `if` would. |
+| `builtins/pkg.def` | The builtin wrapper: argument parsing (`-y`, `-n`), printing the resolved command, the confirmation prompt, and dispatch. The **only** place a command is run: each runs as `/bin/sh -c CMD` in its own process, handed to the executor already split and unexpanded with function lookup off, as the `command` builtin does, so the caller's aliases and functions never apply. A dry run (`-n`) runs nothing at all, probes included; probes run with `errexit` and the `ERR` trap suspended, as the condition of an `if` would. |
 
 ### Documentation, tests and CI
 
@@ -257,7 +257,9 @@ suites.
 * **`pkg` builtin** — install/update/delete/info/download with distro
   detection, name resolution, vendor recipes, snap awareness, and a
   confirmation gate. `-n` is a true dry run; `-y` answers both `pkg`'s
-  prompt and the package manager's. The aliases (`install`, `info`, …)
+  prompt and the package manager's. Every command runs exactly as
+  printed, in `/bin/sh`: the user's aliases and functions do not apply.
+  The aliases (`install`, `info`, …)
   are defined only in interactive shells and only for names nothing
   else claims.
 * **External `ls`** — directory listing remains the system GNU Coreutils
@@ -576,13 +578,10 @@ stale text.
    *said*. Its module table still lists `cheats.c/.h`, which no longer
    exists. Read it for rationale; do not read it as current state, and
    do not rewrite it — editing a transcript falsifies the record.
-2. **`pkg` probes and commands run in the caller's shell**, so the
-   user's aliases and functions apply to them. Running them as separate
-   processes is a larger change.
-3. **No vendor baseline.** The base commit mixes upstream code with the
+2. **No vendor baseline.** The base commit mixes upstream code with the
    Phase-0 feature, so the difference from upstream can only be audited
    against a separately obtained Bash 5.3 tarball.
-4. **The unwired modules still need their integration design.** Two
+3. **The unwired modules still need their integration design.** Two
    decisions are open: every database add is mirrored into a live
    prefix index's sorted array with a `memmove`, so reloading n records
    into a live index costs O(n²) and a reload protocol is needed; and

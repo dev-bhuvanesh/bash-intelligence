@@ -12,7 +12,8 @@ What is checked is the behaviour around the commands, which the unit
 test of the command builder cannot see: a dry run runs nothing at all,
 the probes neither end a set -e script nor fire its ERR trap (and both
 are back in force afterwards), a non-interactive shell does not act
-without -y, and -y reaches the package manager.
+without -y, -y reaches the package manager, and what runs is what was
+shown: the caller's aliases and functions do not reach it.
 
 Usage:  python3 pkg_builtin_test.py path/to/bash
 """
@@ -216,6 +217,57 @@ def test_yes_reaches_package_manager(sb):
           "calls=%r" % (calls,))
 
 
+def test_runs_what_it_shows(sb):
+    # The commands used to run in the caller's shell, where its aliases
+    # and functions applied: pkg showed one command and ran another.
+    rc, out, err = sb.run(
+        "apt-get () { echo 'apt-get hijacked' >> \"$PKG_TEST_LOG\"; }; "
+        "sudo () { echo 'sudo hijacked' >> \"$PKG_TEST_LOG\"; }; "
+        "pkg -y install vlc")
+    calls = sb.calls()
+    check("functions: one named like the tool does not replace it",
+          rc == 0 and "apt-get install -y vlc" in calls
+          and not any("hijacked" in c for c in calls),
+          "rc=%d calls=%r\nstderr=%s" % (rc, calls, err))
+
+    # A probe answered by a function: vlc "installed", so nothing ran.
+    rc, out, err = sb.run(
+        "dpkg-query () { echo 'install ok installed'; }; "
+        "pkg -y install vlc")
+    calls = sb.calls()
+    check("functions: a probe is not answered by one",
+          rc == 0 and "apt-get install -y vlc" in calls,
+          "rc=%d calls=%r\nstdout=%s" % (rc, calls, out))
+
+    rc, out, err = sb.run(
+        "shopt -s expand_aliases\n"
+        "alias apt-get='echo apt-get hijacked >> \"$PKG_TEST_LOG\" #'\n"
+        "pkg -y install vlc")
+    calls = sb.calls()
+    check("aliases: one named like the tool does not replace it",
+          rc == 0 and "apt-get install -y vlc" in calls
+          and not any("hijacked" in c for c in calls),
+          "rc=%d calls=%r\nstderr=%s" % (rc, calls, err))
+
+    # The string reaches sh as printed: the caller's shell neither
+    # expands it nor takes its quotes off.
+    rc, out, err = sb.run("pkg -y install 'x$HOME'")
+    calls = sb.calls()
+    check("the command reaches the shell as printed, quotes and all",
+          rc == 0 and "apt-get install -y x$home" in calls,
+          "rc=%d calls=%r\nstdout=%s" % (rc, calls, out))
+
+    # Bash looks up a function for a name with a slash in it as well.
+    rc, out, err = sb.run(
+        "function /bin/sh { echo 'sh hijacked' >> \"$PKG_TEST_LOG\"; }; "
+        "pkg -y install vlc")
+    calls = sb.calls()
+    check("functions: one named /bin/sh does not replace the shell",
+          rc == 0 and "apt-get install -y vlc" in calls
+          and not any("hijacked" in c for c in calls),
+          "rc=%d calls=%r\nstderr=%s" % (rc, calls, err))
+
+
 def main():
     if not os.access(BASH, os.X_OK):
         print("no shell at %s: build it first" % BASH)
@@ -228,6 +280,7 @@ def main():
         test_probes_and_errexit(sb)
         test_non_interactive_needs_yes(sb)
         test_yes_reaches_package_manager(sb)
+        test_runs_what_it_shows(sb)
     finally:
         sb.cleanup()
     print("\n%d passed, %d failed" % (PASS, FAIL))

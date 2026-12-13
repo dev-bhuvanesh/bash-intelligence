@@ -89,6 +89,8 @@ pkg download visual studio code
   manager's own assume-yes option (`-y`, or `--noconfirm` for pacman).
 - `-n` is a dry run: it prints the command and runs nothing, not even the
   check for whether the software is installed.
+- Every command runs exactly as printed, in `/bin/sh`: your aliases and
+  shell functions never change what runs.
 - The checks for whether something is installed never stop a `set -e`
   script or fire its `ERR` trap.
 - Interactive shells also get the aliases `install`, `update`, `delete`,

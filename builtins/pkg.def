@@ -47,7 +47,9 @@ install, update and delete print the command first and run it only
 after you answer y at the confirmation prompt.  The package manager
 then shows what it will change and asks as well.  info is read only
 and needs no confirmation.  Checking whether the software is
-installed runs a read-only query before the prompt.
+installed runs a read-only query before the prompt.  Every command
+runs exactly as printed, in /bin/sh: your aliases and shell functions
+do not apply to it.
 
 Options:
   -y	assume yes: skip the prompt, and the package manager's own
@@ -81,6 +83,7 @@ $END
 #include "../flags.h"
 #include "../trap.h"
 #include "../execute_cmd.h"
+#include "../parser.h"
 #include "../pkgmgr.h"
 #include "common.h"
 #include "bashgetopt.h"
@@ -113,13 +116,42 @@ join_words (WORD_LIST *list)
   return out;
 }
 
-/* Run CMD through the shell's own parser and executor.  The string is
-   consumed by parse_and_execute.  It runs in the caller's shell, with
-   that shell's aliases and functions in effect. */
+/* The shell every command runs in, as system(3) would run it. */
+#define PKG_SHELL	"/bin/sh"
+
+/* Run CMD, exactly as printed, in a shell of its own: PKG_SHELL -c CMD.
+   It used to go through parse_and_execute in the caller's shell, where
+   the user's aliases and functions applied: with "alias sudo='sudo '"
+   and "alias apt-get=nala" in a .bashrc, or a function named sudo, pkg
+   ran something other than the command it had just shown and asked
+   about.  The words reach the executor the way the command builtin
+   hands over its own: already split, never expanded, and with function
+   lookup off - bash will run a function named /bin/sh, slash and all.
+   The caller's job control, traps and set -e see one ordinary command. */
 static int
 run_command (char *cmd)
 {
-  return parse_and_execute (savestring (cmd), "pkg", SEVAL_NOHIST|SEVAL_NOFREE);
+  COMMAND *command;
+  WORD_LIST *words;
+  int r;
+
+  fflush (stdout);
+  words = make_word_list (make_word (cmd), (WORD_LIST *)NULL);
+  words = make_word_list (make_word ("-c"), words);
+  words = make_word_list (make_word (PKG_SHELL), words);
+
+  command = make_bare_simple_command (line_number);
+  command->value.Simple->words = words;
+  command->value.Simple->redirects = (REDIRECT *)NULL;
+  command->flags |= CMD_NO_FUNCTIONS | CMD_INHIBIT_EXPANSION;
+  command->value.Simple->flags |= CMD_NO_FUNCTIONS | CMD_INHIBIT_EXPANSION;
+
+  begin_unwind_frame ("pkg_command");
+  add_unwind_protect (uw_dispose_command, command);
+  r = execute_command (command);
+  dispose_command (command);
+  discard_unwind_frame ("pkg_command");
+  return r;
 }
 
 /* Run a probe: a query whose only output is its exit status.  A probe
