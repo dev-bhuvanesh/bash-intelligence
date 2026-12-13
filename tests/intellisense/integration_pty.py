@@ -1332,6 +1332,28 @@ def main():
     t.send(b"\x15", settle=0.4)
     t.close()
 
+    # ---- 40. directory commands' lines stay out of the command popup -
+    # The directory popup after such a command covers them, ranked by
+    # use.  Only "cd" was kept out, by name, so pushd's lines came back.
+    t = new_shell(env={"HISTFILE": ""})
+    cd(t, T)
+    for _ in range(4):                       # promoted from the 4th use
+        t.send(b"pushd Projects >/dev/null && popd >/dev/null\r",
+               settle=0.5)
+        t.send(b"cd Projects && cd ..\r", settle=0.5)
+    t.buf = b""
+    t.send(b"pu", settle=0.8)
+    p = popup_text(t)
+    check("history: no 'pushd DIR' lines at the command position",
+          "pushd" in p and "pushd Projects" not in p, t)
+    t.send(b"\x15", settle=0.4)
+    t.send(b"cd", settle=0.8)
+    p = popup_text(t)
+    check("history: no 'cd DIR' lines at the command position",
+          "cd" in p and "cd Projects" not in p, t)
+    t.send(b"\x15", settle=0.4)
+    t.close()
+
     check("renderer never queries the terminal (no ESC[6n)",
           not Term.saw_dsr)
 

@@ -194,3 +194,35 @@ sugg_file_icon (const char *name)
       return ext_map[i].icon;
   return SUGG_ICON_FIL;
 }
+
+/* Where removable media are mounted: /media, by the FHS and by udisks2
+   on Debian and Ubuntu (/media/USER/LABEL), and /run/media, by udisks2
+   elsewhere.  /mnt is not one of them: the FHS gives it to file systems
+   mounted by hand for a while - a network share, a disk image, the
+   Windows drives under WSL - which the popup used to call "usb".  A
+   root matches only as whole path components: /mediawiki is not under
+   /media, though the old prefix test said it was. */
+static const char *const removable_roots[] =
+{
+  "/media",
+  "/run/media",
+  (const char *)0
+};
+
+int
+sugg_mount_icon (const char *dirpath)
+{
+  size_t n;
+  int i;
+
+  if (dirpath == 0)
+    return SUGG_ICON_MOUNT;
+  for (i = 0; removable_roots[i]; i++)
+    {
+      n = strlen (removable_roots[i]);
+      if (strncmp (dirpath, removable_roots[i], n) == 0 &&
+	  (dirpath[n] == '\0' || dirpath[n] == '/'))
+	return SUGG_ICON_USB;
+    }
+  return SUGG_ICON_MOUNT;
+}

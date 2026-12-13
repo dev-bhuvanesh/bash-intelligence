@@ -136,7 +136,7 @@ through `cache.c` and `matcher.c`.
 | `ranking.c/.h` | Per-session frequency/recency tables (RAM only, bounded at 4,096 entries). Comparator: exact prefix → frequency → recency → global popularity → alphabetical. |
 | `popup.c/.h` | Renderer. Plain VT100/ECMA-48 escapes, one `write(2)` per frame, drawn relative to readline's own edit area — it never queries the terminal. Contains the layout calculator (`compute_flat_layout`) kept separate from row rendering, and the one escaping pass every displayed name goes through. |
 | `descriptions.c/.h` | The large data file: 2,256 curated command descriptions, 90 tool-family fallback patterns, a global popularity tier table, and flag/subcommand tables for 28 commands. Description and popularity lookups are binary searches over a name-sorted index built on first use. |
-| `fileicons.c/.h` | Extension/filename → icon class. Used by file-mode classification. |
+| `fileicons.c/.h` | Extension/filename → icon class, used by file-mode classification; and whether a mount point holds removable media (`removable_roots[]`). |
 | `fuzzy.c/.h` | Typo-tolerant matching: optimal string alignment distance (Levenshtein **plus adjacent transposition**) with early cutoff, scored against popularity. |
 
 ### IntelliSense modules — UNWIRED (built, tested, not connected)
@@ -212,7 +212,9 @@ suites.
   `SUGG_HIST_MIN_USES` (3) uses, i.e. from the 4th use. A line is learnt
   only once the shell has put it in its history list, so `HISTCONTROL`,
   `HISTIGNORE` and `set +o history` are respected. Lines whose command
-  word is not a known command are dropped so typos never resurface.
+  word is not a known command are dropped so typos never resurface, and
+  lines whose command declares `SUGG_ARG_DIR` (`cd DIR`, `pushd DIR`)
+  are left to the directory popup after that command.
 * **Popup descriptions** — one short line per suggestion, from curated
   tables plus family patterns, resolved once per candidate list before
   layout. A blank is correct for an unknown command; placeholder text is

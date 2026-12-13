@@ -301,7 +301,7 @@ key press
 | `cache.c/.h` | 374+60 | directory cache keyed by device and inode + generation-checked result LRU |
 | `fuzzy.c/.h` | 372+48 | optimal string alignment (Levenshtein + transposition), fallback tier only |
 | `ctxparse.c/.h` | 357+50 | which simple command the cursor is in, and every command word of a kept line for ranking; pure, no allocation |
-| `fileicons.c/.h` | 196+32 | extension/filename → icon class for file suggestions |
+| `fileicons.c/.h` | 196+32 | extension/filename → icon class for file suggestions; whether a mount point holds removable media |
 | `dirstamp.c/.h` | 94+77 | directory stamps: identity, nanosecond times, size, the two-second racy window |
 | `histmatch.c/.h` | 64+41 | promoted lines, read out of `ranking.c` — **not** the shell's history list |
 

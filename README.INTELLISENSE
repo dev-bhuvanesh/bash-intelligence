@@ -53,8 +53,11 @@ What it does
   never suggested, a reply typed to `read -e' is never learned, and
   only lines run in this shell are counted.  A line appears from its
   fourth use, at most four are shown, and they are ordered by how
-  often they have been used, then by how recently.  Everything is in
-  memory only and gone when the shell exits.
+  often they have been used, then by how recently.  A line that
+  starts with a command taking a directory (cd, pushd, rmdir) is not
+  offered: the directory menu after that command covers it, ranked
+  by use.  Everything is in memory only and gone when the shell
+  exits.
 
 * File arguments: after file-consuming commands (vim, nano, cat,
   less, cp, mv, rm, code, python, tar and friends) the menu lists the
@@ -62,7 +65,9 @@ What it does
   ~ paths work like cd; accepting a directory appends '/' and drills
   in.  File-type classification lives in lib/readline/fileicons.c
   (extension table plus Makefile/Dockerfile special cases) and is used
-  by the file suggestion provider.
+  by the file suggestion provider.  A mount point is labelled "usb"
+  only under /media or /run/media, where removable media are
+  mounted, and "mount" anywhere else, /mnt included.
 
 * Names are never trusted.  A file name reaches the terminal only
   through one escaping pass -- control characters are shown as ^X,
@@ -248,7 +253,8 @@ keystroke.  All are under lib/readline/, isolated from existing code:
                    description and popularity tables get a name-sorted
                    index on first use, so those lookups are binary
                    searches.
-  fileicons.c/.h   extension/filename -> file-type class for file suggestions.
+  fileicons.c/.h   extension/filename -> file-type class for file suggestions,
+                   and which mount points hold removable media.
   popup.c/.h       renderer.  Plain VT100/ECMA-48 sequences on the rows
                    below readline's edit area, emitted as a single
                    write(2) per frame from a reused buffer.  It never

@@ -29,4 +29,11 @@
    nothing more specific matches. */
 extern int sugg_file_icon (const char *name);
 
+/* The class of a mount point met while listing DIRPATH, the directory
+   as typed: SUGG_ICON_USB where removable media are mounted (/media,
+   /run/media and anything below them), SUGG_ICON_MOUNT anywhere else.
+   A relative DIRPATH is not resolved, so it never counts as
+   removable. */
+extern int sugg_mount_icon (const char *dirpath);
+
 #endif /* _SUGG_FILEICONS_H_ */

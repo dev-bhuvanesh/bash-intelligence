@@ -489,6 +489,24 @@ test_fileicons (void)
 	 sugg_file_icon ("paper.tex") == SUGG_ICON_TXT);
   CHECK ("fileicons: .ps -> pdf class",
 	 sugg_file_icon ("figure.ps") == SUGG_ICON_PDF);
+
+  /* Mount points: removable media only where they are mounted. */
+  CHECK ("mount: /media itself holds removable media",
+	 sugg_mount_icon ("/media") == SUGG_ICON_USB);
+  CHECK ("mount: below /media and /run/media is removable",
+	 sugg_mount_icon ("/media/alice") == SUGG_ICON_USB
+	 && sugg_mount_icon ("/media/") == SUGG_ICON_USB
+	 && sugg_mount_icon ("/run/media/alice") == SUGG_ICON_USB);
+  CHECK ("mount: /mnt is not removable media",
+	 sugg_mount_icon ("/mnt") == SUGG_ICON_MOUNT
+	 && sugg_mount_icon ("/mnt/c") == SUGG_ICON_MOUNT);
+  CHECK ("mount: a root matches whole path components only",
+	 sugg_mount_icon ("/mediawiki") == SUGG_ICON_MOUNT
+	 && sugg_mount_icon ("/run/mediax/a") == SUGG_ICON_MOUNT);
+  CHECK ("mount: a relative or missing path is not removable",
+	 sugg_mount_icon (".") == SUGG_ICON_MOUNT
+	 && sugg_mount_icon ("media") == SUGG_ICON_MOUNT
+	 && sugg_mount_icon ((const char *) 0) == SUGG_ICON_MOUNT);
 }
 
 static void

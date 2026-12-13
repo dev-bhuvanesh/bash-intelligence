@@ -83,6 +83,11 @@
 #define SUGG_MODE_ARG	3	/* cheat-sheet hints for an argument */
 #define SUGG_MODE_FILE	4	/* completing a file argument */
 
+/* What a command expects as its argument, from cmd_arg_types[]. */
+#define SUGG_ARG_NONE	0	/* nothing special: cheat-sheet flags */
+#define SUGG_ARG_DIR	1	/* directories only */
+#define SUGG_ARG_FILE	2	/* directories first, then files */
+
 static int sugg_session_enabled = 0;	/* set by sugg_initialize */
 
 static sugg_item_t items[SUGG_MAX_ITEMS];
@@ -145,6 +150,7 @@ static int own_command_p (rl_command_func_t *);
 static void preview_put (const char *);
 static void free_items (void);
 static void compute_cd_listing (const char *, const char *, int);
+static int sugg_arg_type (const char *);
 
 static void
 dir_browser_frame_free (dir_browser_frame_t *f)
@@ -515,10 +521,6 @@ compute_command_items (const char *prefix, int plen)
       keep = 1;
       if (wl == 0 || wl >= sizeof (word))
 	keep = 0;
-      else if (wl == 2 && w[0] == 'c' && w[1] == 'd')
-	/* "cd <path>" lines are noise at the command position; the
-	   directory popup after "cd " covers them, ranked by use. */
-	keep = 0;
       else if (memchr (w, '/', wl) || memchr (w, '=', wl) ||
 	       memchr (w, '$', wl))
 	keep = 1;
@@ -526,7 +528,13 @@ compute_command_items (const char *prefix, int plen)
 	{
 	  memcpy (word, w, wl);
 	  word[wl] = '\0';
-	  keep = sugg_matcher_known (word);
+	  /* "cd DIR" and "pushd DIR" lines are noise at the command
+	     position: the directory popup after the command covers
+	     them, ranked by use.  Decided by the argument type, so it
+	     holds for every command that takes a directory; it used to
+	     be "cd" by name, and pushd lines came back. */
+	  keep = sugg_arg_type (word) != SUGG_ARG_DIR
+		 && sugg_matcher_known (word);
 	}
 
       if (keep)
@@ -667,13 +675,7 @@ dir_icon (const char *dirpath, const sugg_dent_t *d, const char *home)
   if (d->is_git)
     return SUGG_ICON_GIT;
   if (d->is_mount)
-    {
-      if (strncmp (dirpath, "/media", 6) == 0 ||
-	  strncmp (dirpath, "/run/media", 10) == 0 ||
-	  strncmp (dirpath, "/mnt", 4) == 0)
-	return SUGG_ICON_USB;
-      return SUGG_ICON_MOUNT;
-    }
+    return sugg_mount_icon (dirpath);
   if (home && *home &&
       (size_t)snprintf (full, sizeof (full), "%s/%s", dirpath, d->name)
 	< sizeof (full) &&
@@ -698,10 +700,6 @@ dir_icon (const char *dirpath, const sugg_dent_t *d, const char *home)
    it; SUGG_ARG_* can grow (options, hosts, signals, ...) without any
    caller changing, since everything downstream switches on the type
    rather than on the command name. */
-#define SUGG_ARG_NONE	0	/* nothing special: cheat-sheet flags */
-#define SUGG_ARG_DIR	1	/* directories only */
-#define SUGG_ARG_FILE	2	/* directories first, then files */
-
 typedef struct cmd_arg_ent
 {
   const char *cmd;
