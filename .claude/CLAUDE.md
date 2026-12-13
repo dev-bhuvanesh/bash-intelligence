@@ -52,6 +52,10 @@ State of this checkout, verified 2026-12-09.
 History, newest first (`git log --oneline` for the rest):
 
 ```
+1c5b9e2 Check the graft against upstream Bash 5.3, file by file
+8233197 Decide two popup rules by data, not by name
+7c08d1d pkg: run exactly the command it shows, untouched by aliases and functions
+b7c5fe5 Rank every command a line runs, not just its first word
 77a952e CI: build from a clean checkout and run every IntelliSense suite
 2c18b7c Build: let make and MANIFEST see every IntelliSense source
 bf01ea1 Suggest for the command under the cursor, not the line's first word
@@ -105,7 +109,7 @@ the change achieves. Check every one before declaring work done.
    argument.
 6. **Ctrl+C / Ctrl+D / Ctrl+L stay unbound, and so does a bare ESC.**
    Only ESC ESC is bound, in emacs mode
-   ([suggestion.c:2318-2319](../lib/readline/suggestion.c#L2318-L2319)).
+   ([suggestion.c:2328-2329](../lib/readline/suggestion.c#L2328-L2329)).
 7. **Input is never delayed.** Waiting happens only when no input is
    pending, and only after the line has been repainted.
 8. **`in_hook` is cleared on every return path** of the redisplay hook.
@@ -276,15 +280,15 @@ BASH_INTELLISENSE=0 ./bash -i         # kill switch
 key press
   → readline processes it (insert/delete/move — untouched)
   → readline repaints the edit line   ← the user's character is on screen HERE
-  → rl_redisplay_function = sugg_redisplay_hook()      [suggestion.c:1635]
+  → rl_redisplay_function = sugg_redisplay_hook()      [suggestion.c:1645]
       ├─ bail: recursion, feature off, popup unusable
-      ├─ first redisplay of a line → line_begin()      [suggestion.c:1373]
+      ├─ first redisplay of a line → line_begin()      [suggestion.c:1383]
       │      ask the shell what the line is, settle the previous line
       │      against the history list, revalidate $PATH, reset state
       ├─ bail: not a command line, blocked state, history browsing
       ├─ build a "point:line" signature of the edit state
       ├─ signature unchanged → cheap repaint with current highlight
-      └─ signature changed  → debounce_defer_p()       [suggestion.c:1553]
+      └─ signature changed  → debounce_defer_p()       [suggestion.c:1563]
             ├─ input queued or arriving within the settle window
             │     → return; the request stays outstanding
             └─ settled → compute_items() → sugg_popup_draw()
@@ -295,15 +299,15 @@ key press
 
 | File | Lines (c+h) | Responsibility |
 |---|---|---|
-| `suggestion.c/.h` | 2417+112 | engine and readline glue: redisplay hook, four modes, `cmd_arg_types[]`, named bindings and their fall-through, accept/preview and quoting, debounce, per-line lifecycle |
+| `suggestion.c/.h` | 2427+112 | engine and readline glue: redisplay hook, four modes, `cmd_arg_types[]`, named bindings and their fall-through, accept/preview and quoting, debounce, per-line lifecycle |
 | `descriptions.c/.h` | 3146+95 | 2,256 command descriptions, 90 family patterns, popularity tiers, flag tables for 28 commands, and their name-sorted indexes. Static data only |
 | `popup.c/.h` | 1356+75 | renderer: plain VT100/ECMA-48, one `write(2)` per frame, no terminal queries, layout, scrollbar, escaping of displayed names |
 | `matcher.c/.h` | 577+66 | trie over `$PATH` plus registered builtins/keywords; rebuilt when `$PATH` or one of its directories changes |
+| `ctxparse.c/.h` | 494+70 | which simple command the cursor is in, and every command word of a kept line for ranking; pure, no allocation |
 | `ranking.c/.h` | 405+66 | per-session frequency/recency, RAM only, bounded at 4,096 entries |
 | `cache.c/.h` | 374+60 | directory cache keyed by device and inode + generation-checked result LRU |
 | `fuzzy.c/.h` | 372+48 | optimal string alignment (Levenshtein + transposition), fallback tier only |
-| `ctxparse.c/.h` | 357+50 | which simple command the cursor is in, and every command word of a kept line for ranking; pure, no allocation |
-| `fileicons.c/.h` | 196+32 | extension/filename → icon class for file suggestions; whether a mount point holds removable media |
+| `fileicons.c/.h` | 228+39 | extension/filename → icon class for file suggestions; whether a mount point holds removable media |
 | `dirstamp.c/.h` | 94+77 | directory stamps: identity, nanosecond times, size, the two-second racy window |
 | `histmatch.c/.h` | 64+41 | promoted lines, read out of `ranking.c` — **not** the shell's history list |
 
@@ -339,7 +343,7 @@ else). They are simply not connected to the shell. See
 * popup icons — [popup.c:1255](../lib/readline/popup.c#L1255) pins
   `iconw = 0`.
 
-### Modes — [suggestion.c:79-83](../lib/readline/suggestion.c#L79-L83)
+### Modes — [suggestion.c:80-84](../lib/readline/suggestion.c#L80-L84)
 
 | Mode | Value | Trigger | Provider |
 |---|---|---|---|
@@ -350,20 +354,20 @@ else). They are simply not connected to the shell. See
 | `SUGG_MODE_FILE` | 4 | the command declares `SUGG_ARG_FILE` | `cache` + `fileicons` |
 
 "The command word" is the one `sugg_parse_context()`
-([ctxparse.c:196](../lib/readline/ctxparse.c#L196)) finds for the cursor,
+([ctxparse.c:362](../lib/readline/ctxparse.c#L362)) finds for the cursor,
 not the line's first word. There are **four** modes plus NONE. There is no
 `SUGG_MODE_LIST`, and no `sysprov.c` — neither has ever existed in this
 tree.
 
-### Argument types — [suggestion.c:700-702](../lib/readline/suggestion.c#L700-L702)
+### Argument types — [suggestion.c:87-89](../lib/readline/suggestion.c#L87-L89)
 
 `SUGG_ARG_NONE` (0) · `SUGG_ARG_DIR` (1) · `SUGG_ARG_FILE` (2). Three, not
 four; there is no `SUGG_ARG_FILE_ONLY`.
 
 What a command "expects" is **data, not code**: `cmd_arg_types[]`
-([suggestion.c:711](../lib/readline/suggestion.c#L711)) maps a name to a
+([suggestion.c:710](../lib/readline/suggestion.c#L710)) maps a name to a
 type; `sugg_arg_type()`
-([suggestion.c:740](../lib/readline/suggestion.c#L740)) is the only lookup.
+([suggestion.c:739](../lib/readline/suggestion.c#L739)) is the only lookup.
 It is the only dispatch table — there is no `cmd_flag_types[]` or
 `cmd_sub_types[]`.
 
@@ -373,13 +377,13 @@ It is the only dispatch table — there is no `cmd_flag_types[]` or
 |---|---|---|
 | `SUGG_MAX_ITEMS` | 128 | [suggestion.h:71](../lib/readline/suggestion.h#L71) |
 | `SUGG_POPUP_VISIBLE` | 8 | [suggestion.h:72](../lib/readline/suggestion.h#L72) |
-| `SUGG_DEBOUNCE_DEFAULT_MS` | 50 | [suggestion.c:1508](../lib/readline/suggestion.c#L1508) |
-| `SUGG_DEBOUNCE_MAX_MS` | 1000 | [suggestion.c:1509](../lib/readline/suggestion.c#L1509) |
+| `SUGG_DEBOUNCE_DEFAULT_MS` | 50 | [suggestion.c:1518](../lib/readline/suggestion.c#L1518) |
+| `SUGG_DEBOUNCE_MAX_MS` | 1000 | [suggestion.c:1519](../lib/readline/suggestion.c#L1519) |
 | `SUGG_HIST_SHOW` | 4 | [histmatch.h:25](../lib/readline/histmatch.h#L25) |
 | `SUGG_HIST_MIN_USES` | 3 | [histmatch.h:26](../lib/readline/histmatch.h#L26) |
 | `SUGG_FUZZY_MIN_EXACT` | 5 | [fuzzy.h:32](../lib/readline/fuzzy.h#L32) |
 | `SUGG_RANK_MAX_ENTRIES` | 4096 | [ranking.c:58](../lib/readline/ranking.c#L58) |
-| `CTX_MAX_DEPTH` | 16 | [ctxparse.c:45](../lib/readline/ctxparse.c#L45) |
+| `CTX_MAX_DEPTH` | 16 | [ctxparse.c:50](../lib/readline/ctxparse.c#L50) |
 | `SUGG_CACHE_DEFAULT_ENTRIES` | 256 | [suggcache.h:67](../lib/readline/suggcache.h#L67) |
 | `SUGG_CACHE_DEFAULT_BYTES` | 512 KiB | [suggcache.h:68](../lib/readline/suggcache.h#L68) |
 | `SUGG_CACHE_MAX_OBSERVERS` | 8 | [suggcache.h:157](../lib/readline/suggcache.h#L157) |
@@ -414,8 +418,8 @@ The parser, command execution and shell semantics are untouched.
 
 | Variable | Read at | Effect |
 |---|---|---|
-| `BASH_INTELLISENSE` | [suggestion.c:2328](../lib/readline/suggestion.c#L2328) | `0`/`no`/`off` disables the popup |
-| `BASH_INTELLISENSE_DEBOUNCE_MS` | [suggestion.c:1518](../lib/readline/suggestion.c#L1518) | settle interval; default 50, 0 off, max 1000 |
+| `BASH_INTELLISENSE` | [suggestion.c:2338](../lib/readline/suggestion.c#L2338) | `0`/`no`/`off` disables the popup |
+| `BASH_INTELLISENSE_DEBOUNCE_MS` | [suggestion.c:1528](../lib/readline/suggestion.c#L1528) | settle interval; default 50, 0 off, max 1000 |
 | `BASH_INTELLISENSE_FUZZY` | [fuzzy.c:285](../lib/readline/fuzzy.c#L285) | `0` disables typo matching |
 | `BASH_INTELLISENSE_THEME` | [popup.c:753](../lib/readline/popup.c#L753) | `box` / `flat`; default flat in UTF-8, box otherwise |
 | `BASH_PKG_ALIASES` | [bashline.c:498](../bashline.c#L498) | `0` suppresses the `pkg` aliases, whatever `BASH_INTELLISENSE` says |
@@ -428,7 +432,7 @@ shell files.
 | File | Responsibility |
 |---|---|
 | [pkgmgr.c](../pkgmgr.c) (1281 lines) | backend: manager detection, name resolution, command builders, vendor recipes. **Executes nothing** — every function returns a string |
-| [builtins/pkg.def](../builtins/pkg.def) (756 lines) | the builtin: argument parsing (`-y`, `-n`), the confirmation gate, dispatch. The **only** place a command runs: `run_command()` ([:132](../builtins/pkg.def#L132)) hands the executor `/bin/sh -c CMD` already split and unexpanded, with function lookup off, so the caller's aliases and functions never apply. `-n` runs nothing, probes included; probes suspend `errexit` and the `ERR` trap |
+| [builtins/pkg.def](../builtins/pkg.def) (788 lines) | the builtin: argument parsing (`-y`, `-n`), the confirmation gate, dispatch. The **only** place a command runs: `run_command()` ([:132](../builtins/pkg.def#L132)) hands the executor `/bin/sh -c CMD` already split and unexpanded, with function lookup off, so the caller's aliases and functions never apply. `-n` runs nothing, probes included; probes suspend `errexit` and the `ERR` trap |
 | external `ls` | system GNU Coreutils command selected through `PATH`; IntelliSense only suggests it and its curated flags |
 
 Backends: `PKG_APT`, `PKG_DNF`, `PKG_YUM`, `PKG_PACMAN`, `PKG_ZYPPER`,
@@ -483,7 +487,7 @@ added.
 * The frame must be a clean rectangle: one width for every row, never wider
   than the terminal. Erase stale rows when the frame moves or shrinks.
 * The popup is erased from `sugg_deprep_hook`
-  ([suggestion.c:1422](../lib/readline/suggestion.c#L1422)), which runs
+  ([suggestion.c:1432](../lib/readline/suggestion.c#L1432)), which runs
   however a line ends.
 
 ---

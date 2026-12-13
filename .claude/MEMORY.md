@@ -191,7 +191,7 @@ escape sequences. Using it as a pending-input test **silently tripled the
 debounce interval** — and the code was found still doing so in December
 2026 (key-to-frame 151 ms at a 50 ms setting). `debounce_defer_p()` now
 checks `rl_pending_input`, `_rl_pushed_input_available()` and
-`_rl_input_queued(0)` (`suggestion.c:1572-1573`), and keyboard macros skip
+`_rl_input_queued(0)` (`suggestion.c:1582-1583`), and keyboard macros skip
 the debounce entirely (a 38-key macro took 5.62 s).
 
 **D5. The renderer never queries the terminal.** *(2026-12, replaces the
@@ -239,7 +239,7 @@ a hash to the hot path for no gain.
 **D12. A line is learned only once the shell has kept it.** *(2026-12)*
 The engine used to learn every RETURN, so a command typed with a leading
 space to keep it out of history — a password on a command line — came back
-as a suggestion. `history_settle()` (`suggestion.c:1354`) learns a line only
+as a suggestion. `history_settle()` (`suggestion.c:1364`) learns a line only
 if the shell's history list grew by it (or folded it into a duplicate).
 
 **D13. Fall-throughs run the key's previous binding.** *(2026-12)*
