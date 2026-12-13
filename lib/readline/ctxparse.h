@@ -47,4 +47,24 @@
 extern int sugg_parse_context (const char *line, int end, int point,
 			       int *ws, int *we);
 
+/* What sugg_command_words calls for each word it finds: WORD points
+   into the line and is LEN bytes long, with no terminating NUL. */
+typedef void sugg_cmdword_fn (const char *word, int len, void *arg);
+
+/* Call FN, in no particular order, for every word of LINE[0..END) that
+   stands in command position: the command word of each simple command,
+   and before it any word sugg_parse_context passes over to reach that
+   word (sudo, env, time, the reserved words that introduce a list, ...).
+   So "sudo apt update | grep -c x" gives sudo, apt and grep, and
+   "make # rebuild" gives make.  Assignments are skipped, and the same
+   rules decide where commands start as at the cursor.
+
+   Meant for a whole line the shell has accepted; for one still being
+   typed, sugg_parse_context says which command the cursor is in.  It
+   takes time linear in END (a subshell is stepped over once by each
+   enclosing command, and no more than CTX_MAX_DEPTH are tracked), never
+   allocates, and returns how many words it reported. */
+extern int sugg_command_words (const char *line, int end,
+			       sugg_cmdword_fn *fn, void *arg);
+
 #endif /* _SUGG_CTXPARSE_H_ */

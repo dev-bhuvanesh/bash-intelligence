@@ -255,7 +255,7 @@ def make_cmd(name):
 def main():
     os.makedirs(BIN, exist_ok=True)
     for nm in ("zzdeb_alpha", "zzdeb_beta", "ecaa_zz", "ecbb_zz",
-               "zzq&x"):
+               "zzq&x", "zzrk_alpha", "zzrk_beta"):
         make_cmd(nm)
 
     T = path("is_test")
@@ -1306,6 +1306,29 @@ def main():
     t.send(b"\x15", settle=0.4)
     t.send(b"ls # gi", settle=0.8)
     check("context: nothing is offered in a comment", not shaded_rows(t), t)
+    t.send(b"\x15", settle=0.4)
+    t.close()
+
+    # ---- 39. ranking learns every command a line runs ---------------
+    # Only the line's first word used to count: zzrk_beta, run after a
+    # pipe and after a prefix word, stayed below zzrk_alpha, and
+    # "cd Projects;cd .." credited a directory called "Projects;cd".
+    t = new_shell(env={"HISTFILE": ""})
+    cd(t, T)
+    t.send(b"true | zzrk_beta\r", settle=0.5)
+    t.send(b"env zzrk_beta; true\r", settle=0.5)
+    t.buf = b""
+    t.send(b"zzrk", settle=0.8)
+    p = popup_text(t)
+    check("ranking: a command run after a pipe or a prefix word counts",
+          0 <= p.find("zzrk_beta") < p.find("zzrk_alpha"), t)
+    t.send(b"\x15", settle=0.4)
+    for _ in range(2):
+        t.send(b"cd Projects;cd ..\r", settle=0.5)
+    t.send(b"cd ", settle=0.8)
+    p = popup_text(t)
+    check("ranking: 'cd DIR;...' credits DIR, not 'DIR;...'",
+          0 <= p.find("Projects") < p.find("Documents"), t)
     t.send(b"\x15", settle=0.4)
     t.close()
 

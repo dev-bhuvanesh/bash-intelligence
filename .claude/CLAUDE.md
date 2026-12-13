@@ -300,7 +300,7 @@ key press
 | `ranking.c/.h` | 405+66 | per-session frequency/recency, RAM only, bounded at 4,096 entries |
 | `cache.c/.h` | 374+60 | directory cache keyed by device and inode + generation-checked result LRU |
 | `fuzzy.c/.h` | 372+48 | optimal string alignment (Levenshtein + transposition), fallback tier only |
-| `ctxparse.c/.h` | 357+50 | which simple command the cursor is in; pure, no allocation |
+| `ctxparse.c/.h` | 357+50 | which simple command the cursor is in, and every command word of a kept line for ranking; pure, no allocation |
 | `fileicons.c/.h` | 196+32 | extension/filename → icon class for file suggestions |
 | `dirstamp.c/.h` | 94+77 | directory stamps: identity, nanosecond times, size, the two-second racy window |
 | `histmatch.c/.h` | 64+41 | promoted lines, read out of `ranking.c` — **not** the shell's history list |
@@ -519,13 +519,9 @@ Recorded so nobody rediscovers them.
 2. **`OLD_CHAT_CONTEXT.md` is a `[CHAT]`-tagged transcript**, not an
    inventory. Its module table still lists `cheats.c`. Read it for
    rationale; do not read it as current state, and do not rewrite it.
-3. **Ranking still learns the line's first word**
-   (`note_command_line`, [suggestion.c:1274](../lib/readline/suggestion.c#L1274)):
-   `sudo apt update` counts as a use of `sudo`. Suggestions follow the
-   command under the cursor; only frequency ranking is affected.
-4. **`pkg` probes and commands run in the caller's shell**, with its
+3. **`pkg` probes and commands run in the caller's shell**, with its
    aliases and functions. Separate processes would be a larger change.
-5. **Integration of §5.2 has open design questions**: a live prefix index
+4. **Integration of §5.2 has open design questions**: a live prefix index
    mirrors every database add with a `memmove`, so a bulk reload is
    O(n²) and needs a reload protocol; `pcache.c` and `lazydesc.c` need a
    point between commands, outside redisplay, at which to write and

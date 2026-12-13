@@ -27,7 +27,12 @@
    at the cursor.  It is pure - no readline state, no shell state, no
    allocation - so it can be tested without a terminal, and it reads
    the text before the cursor at most twice, so it costs nothing a
-   keystroke would notice. */
+   keystroke would notice.
+
+   The same walk lists the command words of a line the shell accepted,
+   for the session ranking.  Counting only a line's first word counted
+   "sudo apt update" as a use of sudo, and never counted anything after
+   a pipe, a ";" or a "&&". */
 
 #define READLINE_LIBRARY
 
@@ -192,21 +197,33 @@ prefix_p (const char *s, int n)
   return 0;
 }
 
-int
-sugg_parse_context (const char *line, int end, int point, int *ws, int *we)
+/* What scan_commands calls, when asked to, for a simple command
+   LINE[START..STOP) it has walked past. */
+typedef void ctx_visit_fn (const char *line, int start, int stop, void *arg);
+
+/* Pass 1: where does the simple command in force at POINT start?  Only
+   the text before POINT decides that.  Returns -1 when POINT is inside
+   quotes, a comment, an arithmetic expression or a ${ } - text that
+   holds no command - or inside nesting deeper than is tracked.
+
+   With VISIT set, it is also called for each simple command the walk
+   passes the end of, and once the walk is over for each command still
+   open there, the innermost first, so that every command is seen
+   exactly once.  Text that runs on past POINT ends the commands it is
+   part of where it begins: "make # rebuild" is the command "make ". */
+static int
+scan_commands (const char *line, int end, int point,
+	       ctx_visit_fn *visit, void *arg)
 {
   int stack[CTX_MAX_DEPTH];
   char kind[CTX_MAX_DEPTH];
-  int depth, start, i, p, e, n, c, q;
+  int depth, start, i, c, q, at, open, stop;
 
-  if (line == 0 || ws == 0 || we == 0 || point < 0 || point > end)
-    return SUGG_CTX_NONE;
-
-  /* Pass 1: where does the simple command holding the cursor start?
-     Only the text before the cursor decides that. */
   depth = start = 0;
+  open = -1;			/* where text running past POINT began */
   for (i = 0; i < point; )
     {
+      at = i;
       c = (unsigned char) line[i];
 
       /* Nothing inside quotes starts a command, and a cursor still
@@ -218,14 +235,20 @@ sugg_parse_context (const char *line, int end, int point, int *ws, int *we)
 	    if (q == '"' && line[i] == '\\' && i + 1 < point)
 	      i++;
 	  if (i >= point)
-	    return SUGG_CTX_NONE;
+	    {
+	      open = at;
+	      break;
+	    }
 	  i++;
 	  continue;
 	}
       if (c == '\\')
 	{
 	  if (i + 1 >= point)
-	    return SUGG_CTX_NONE;	/* the next character is quoted */
+	    {
+	      open = at;	/* the next character is quoted */
+	      break;
+	    }
 	  i += 2;
 	  continue;
 	}
@@ -236,7 +259,10 @@ sugg_parse_context (const char *line, int end, int point, int *ws, int *we)
 	  while (i < point && line[i] != '\n')
 	    i++;
 	  if (i >= point)
-	    return SUGG_CTX_NONE;
+	    {
+	      open = at;
+	      break;
+	    }
 	  continue;		/* the newline ends the command, below */
 	}
 
@@ -248,7 +274,10 @@ sugg_parse_context (const char *line, int end, int point, int *ws, int *we)
 	{
 	  i = skip_parens (line, i + (c == '$' ? 3 : 2), point, 2);
 	  if (i < 0)
-	    return SUGG_CTX_NONE;
+	    {
+	      open = at;
+	      break;
+	    }
 	  continue;
 	}
       if (c == '$' && i + 1 < point && line[i + 1] == '{')
@@ -256,7 +285,10 @@ sugg_parse_context (const char *line, int end, int point, int *ws, int *we)
 	  for (i += 2; i < point && line[i] != '}'; i++)
 	    ;
 	  if (i >= point)
-	    return SUGG_CTX_NONE;
+	    {
+	      open = at;
+	      break;
+	    }
 	  i++;
 	  continue;
 	}
@@ -267,7 +299,10 @@ sugg_parse_context (const char *line, int end, int point, int *ws, int *we)
 	  || (c == '`' && (depth == 0 || kind[depth - 1] != '`')))
 	{
 	  if (depth >= CTX_MAX_DEPTH)
-	    return SUGG_CTX_NONE;
+	    {
+	      open = at;
+	      break;
+	    }
 	  stack[depth] = start;
 	  kind[depth++] = (c == '`') ? '`' : '(';
 	  i += (c == '$') ? 2 : 1;
@@ -277,6 +312,8 @@ sugg_parse_context (const char *line, int end, int point, int *ws, int *we)
       if ((c == ')' && depth > 0 && kind[depth - 1] == '(')
 	  || (c == '`' && depth > 0 && kind[depth - 1] == '`'))
 	{
+	  if (visit)
+	    (*visit) (line, start, i, arg);
 	  start = stack[--depth];
 	  i++;
 	  continue;
@@ -288,7 +325,11 @@ sugg_parse_context (const char *line, int end, int point, int *ws, int *we)
       if (c == '|' || c == ';' || c == '\n' || c == ')')
 	{
 	  if (c != '|' || i == 0 || line[i - 1] != '>')
-	    start = i + 1;
+	    {
+	      if (visit)
+		(*visit) (line, start, i, arg);
+	      start = i + 1;
+	    }
 	  i++;
 	  continue;
 	}
@@ -296,12 +337,38 @@ sugg_parse_context (const char *line, int end, int point, int *ws, int *we)
 	{
 	  if ((i == 0 || (line[i - 1] != '>' && line[i - 1] != '<'))
 	      && (i + 1 >= end || line[i + 1] != '>'))
-	    start = i + 1;
+	    {
+	      if (visit)
+		(*visit) (line, start, i, arg);
+	      start = i + 1;
+	    }
 	  i++;
 	  continue;
 	}
       i++;
     }
+
+  if (visit)
+    {
+      stop = (open >= 0) ? open : point;
+      (*visit) (line, start, stop, arg);
+      while (depth > 0)
+	(*visit) (line, stack[--depth], stop, arg);
+    }
+  return (open >= 0) ? -1 : start;
+}
+
+int
+sugg_parse_context (const char *line, int end, int point, int *ws, int *we)
+{
+  int start, p, e, n;
+
+  if (line == 0 || ws == 0 || we == 0 || point < 0 || point > end)
+    return SUGG_CTX_NONE;
+
+  start = scan_commands (line, end, point, (ctx_visit_fn *) 0, (void *) 0);
+  if (start < 0)
+    return SUGG_CTX_NONE;
 
   /* Pass 2: walk that command's words to its command word, past
      assignments and the words that run the one after them. */
@@ -354,4 +421,74 @@ sugg_parse_context (const char *line, int end, int point, int *ws, int *we)
       *we = e;
       return SUGG_CTX_CMD;
     }
+}
+
+struct word_walk
+{
+  sugg_cmdword_fn *fn;
+  void *arg;
+  int count;
+};
+
+/* Pass 2 for a whole simple command LINE[START..STOP): report each word
+   the cursor's pass 2 would walk past to reach the command word, and
+   that word.  A subshell's commands were seen on their own, so one is
+   stepped over here; a comment holds no command. */
+static void
+visit_words (const char *line, int start, int stop, void *arg)
+{
+  struct word_walk *w;
+  int p, e, n;
+
+  w = (struct word_walk *) arg;
+  p = start;
+  for (;;)
+    {
+      while (p < stop && blank_p (line[p]))
+	p++;
+      if (p >= stop || line[p] == '#')
+	return;
+      e = word_end (line, stop, p);
+      if (e == p)
+	{
+	  if (line[p] == '(')
+	    {
+	      p = skip_parens (line, p + 1, stop, 1);
+	      if (p < 0)
+		return;
+	    }
+	  else
+	    p++;		/* a redirection operator on its own */
+	  continue;
+	}
+      if (assignment_p (line + p, e - p))
+	{
+	  p = e;
+	  continue;
+	}
+      (*w->fn) (line + p, e - p, w->arg);
+      w->count++;
+      if (prefix_p (line + p, e - p) == 0)
+	return;
+      for (n = e; n < stop && blank_p (line[n]); n++)
+	;
+      if (n >= stop || line[n] == '-')
+	return;			/* the prefix word is the command itself */
+      p = e;
+    }
+}
+
+int
+sugg_command_words (const char *line, int end, sugg_cmdword_fn *fn,
+		    void *arg)
+{
+  struct word_walk w;
+
+  if (line == 0 || fn == 0 || end <= 0)
+    return 0;
+  w.fn = fn;
+  w.arg = arg;
+  w.count = 0;
+  (void) scan_commands (line, end, end, visit_words, (void *) &w);
+  return w.count;
 }

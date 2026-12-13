@@ -249,7 +249,8 @@ ESC is never bound: in vi mode binding it made insert mode inescapable.
 The engine took the line's first word, so `cat x | grep -` offered cat's
 flags and a quoted commit message got git subcommands. `ctxparse.c` is a
 heuristic over the typed text, not the shell's parser; when unsure it
-answers "nothing" rather than guess.
+answers "nothing" rather than guess. *(2026-12-13)* Ranking learns from the
+same walk: every command word of a kept line counts (O5).
 
 ---
 
@@ -407,10 +408,12 @@ and `lazydesc` need a point between commands, outside redisplay, to write
 and resolve (D2, D9); concurrent `pcache` writers lose updates (the later
 rename wins), accepted for a cache.
 
-**O5. Ranking still learns the line's first word.** *(opened 2026-12-09)*
-`note_command_line` (`suggestion.c:1274`) counts `sudo apt update` as a use
-of `sudo`. Suggestions follow the cursor's command (D14); only frequency
-ranking is affected.
+**O5. Closed 2026-12-13.** Ranking learnt only a kept line's first word, so
+`sudo apt update` was a use of `sudo` alone and nothing after a pipe
+counted; `cd src;make` credited a directory called `src;make`. Now
+`sugg_command_words()` (`ctxparse.c`) reports every word in command
+position, prefix words included, and the directory of any `SUGG_ARG_DIR`
+command (`cd`, `pushd`, `rmdir`) ends at the operator that ends it.
 
 **O6. `pkg` runs probes and commands in the caller's shell.** *(opened
 2026-12-09)* Aliases and functions apply to them. Running them as separate

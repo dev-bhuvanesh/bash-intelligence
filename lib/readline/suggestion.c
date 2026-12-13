@@ -42,6 +42,7 @@
 #include <sys/types.h>
 #include <stdio.h>
 #include <string.h>
+#include <limits.h>
 
 #if defined (HAVE_UNISTD_H)
 #  include <unistd.h>
@@ -1265,43 +1266,34 @@ note_use (const char *name)
   sugg_lru_flush ();
 }
 
-/* Record LINE, a command line the shell has put in its history list,
-   in the session tables behind history suggestions and ranking: the
-   line itself, its command word, and for "cd DIR" the basename of DIR.
-   Session-only and RAM-only.  A line too long for a popup row is not
-   worth offering back, and is never stored cut short. */
+/* Record W, LEN bytes of a kept line that stood in command position.
+   For a command that takes a directory ("cd DIR", "pushd DIR"), also
+   the basename of DIR, so the directory popup can float the directories
+   used most; the argument ends at a blank or at the shell operator that
+   ends the command, so "cd src;make" records "src", not "src;make". */
 static void
-note_command_line (const char *line)
+note_command_word (const char *w, int len, void *arg)
 {
-  const char *ws, *we, *as, *ae, *bs;
+  const char *as, *ae, *bs;
   char word[256];
   size_t wl;
 
-  if (strlen (line) < 1024)
-    sugg_rank_note_line (line);
-
-  ws = line;
-  while (whitespace (*ws))
-    ws++;
-  we = ws;
-  while (*we && whitespace (*we) == 0)
-    we++;
-  wl = (size_t)(we - ws);
-  if (wl == 0 || wl >= sizeof (word))
+  (void) arg;
+  if (len <= 0 || len >= (int) sizeof (word))
     return;
-  memcpy (word, ws, wl);
-  word[wl] = '\0';
+  memcpy (word, w, (size_t) len);
+  word[len] = '\0';
   note_use (word);
 
-  /* "cd <dir>": also the target's basename, so the directory popup can
-     float the directories visited most. */
-  if (strcmp (word, "cd") != 0)
+  if (sugg_arg_type (word) != SUGG_ARG_DIR)
     return;
-  as = we;
+  as = w + len;
   while (whitespace (*as))
     as++;
+  if (*as == '#')		/* "cd # back home" */
+    return;
   ae = as;
-  while (*ae && whitespace (*ae) == 0)
+  while (*ae && whitespace (*ae) == 0 && strchr ("|;&<>()\n", *ae) == 0)
     ae++;
   while (ae > as && ae[-1] == '/')
     ae--;
@@ -1314,6 +1306,26 @@ note_command_line (const char *line)
   memcpy (word, bs, wl);
   word[wl] = '\0';
   note_use (word);
+}
+
+/* Record LINE, a command line the shell has put in its history list,
+   in the session tables behind history suggestions and ranking: the
+   line itself, and every word in it that stood in command position -
+   "sudo apt update | grep -c x" is a use of sudo, apt and grep, where
+   only the first word used to count.  Session-only and RAM-only.  A
+   line too long for a popup row is not worth offering back, and is
+   never stored cut short. */
+static void
+note_command_line (const char *line)
+{
+  size_t len;
+
+  len = strlen (line);
+  if (len < 1024)
+    sugg_rank_note_line (line);
+  if (len < (size_t) INT_MAX)
+    (void) sugg_command_words (line, (int) len, note_command_word,
+			       (void *) 0);
 }
 
 /* The command the last key wrapper ran on the user's behalf.  Readline

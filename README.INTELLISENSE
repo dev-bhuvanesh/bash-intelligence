@@ -230,7 +230,10 @@ keystroke.  All are under lib/readline/, isolated from existing code:
                    open addressing) and the ranking comparator:
                    exact prefix > frequency > recency > popularity >
                    alphabetical.  RAM only, and bounded: at 4,096
-                   entries it keeps the better half.
+                   entries it keeps the better half.  Every command a
+                   kept line runs counts as a use (sudo, apt and grep
+                   in "sudo apt update | grep x"), and so does the
+                   directory given to cd or pushd.
   histmatch.c/.h   promoted command lines, read out of the ranking
                    table above rather than the shell's history list.
   fuzzy.c/.h       typo-tolerant fallback: optimal string alignment

@@ -128,7 +128,7 @@ through `cache.c` and `matcher.c`.
 | File | Responsibility |
 |---|---|
 | `suggestion.c/.h` | Engine and readline glue. Redisplay hook, the four modes, `cmd_arg_types[]`, named key commands and their fall-through, accept/preview logic and quoting, debounce, the per-line lifecycle. The biggest and most central file. |
-| `ctxparse.c/.h` | Which simple command the cursor is in. A pure function over the line: no readline or shell state, no allocation. |
+| `ctxparse.c/.h` | Which simple command the cursor is in, and every command word of a kept line for ranking (`sugg_command_words`). Pure functions over the line: no readline or shell state, no allocation. |
 | `matcher.c/.h` | Trie over every `$PATH` executable plus registered builtins/keywords. Slab-allocated, rebuilt when `$PATH` changes or one of its directories does (`sugg_matcher_revalidate()`, once per line). Also `sugg_matcher_foreach()`, a non-allocating enumerator used by fuzzy search. |
 | `cache.c/.h` | Directory listing cache keyed by device and inode and validated by `dirstamp.c`, and a generation-checked LRU of complete query results. |
 | `dirstamp.c/.h` | One stamp of a directory — identity, nanosecond times, size — compared field by field; a listing read within two seconds of the directory's last change is re-read on next use. |
@@ -243,7 +243,10 @@ suites.
   Typed characters are never delayed, and keyboard macros are not
   debounced.
 * **Ranking** — exact prefix, then session frequency, then recency, then
-  a curated global popularity tier, then alphabetical.
+  a curated global popularity tier, then alphabetical. Every command a
+  kept line runs counts as a use — `sudo`, `apt` and `grep` in
+  `sudo apt update | grep x` — as does the directory given to a command
+  declaring `SUGG_ARG_DIR`.
 * **Plain-text popup** — the popup draws **no icons**; directories are
   marked by a trailing `/` and a text label.
 * **Scrolling with a scrollbar** — at most `SUGG_POPUP_VISIBLE` (8) rows
@@ -573,18 +576,13 @@ stale text.
    *said*. Its module table still lists `cheats.c/.h`, which no longer
    exists. Read it for rationale; do not read it as current state, and
    do not rewrite it — editing a transcript falsifies the record.
-2. **Ranking still learns the line's first word.** `note_command_line`
-   records the first word of each kept line, so `sudo apt update` counts
-   as a use of `sudo` and the commands after a pipe are not counted.
-   Suggestions themselves follow the command under the cursor; only the
-   frequency ranking is affected.
-3. **`pkg` probes and commands run in the caller's shell**, so the
+2. **`pkg` probes and commands run in the caller's shell**, so the
    user's aliases and functions apply to them. Running them as separate
    processes is a larger change.
-4. **No vendor baseline.** The base commit mixes upstream code with the
+3. **No vendor baseline.** The base commit mixes upstream code with the
    Phase-0 feature, so the difference from upstream can only be audited
    against a separately obtained Bash 5.3 tarball.
-5. **The unwired modules still need their integration design.** Two
+4. **The unwired modules still need their integration design.** Two
    decisions are open: every database add is mirrored into a live
    prefix index's sorted array with a `memmove`, so reloading n records
    into a live index costs O(n²) and a reload protocol is needed; and

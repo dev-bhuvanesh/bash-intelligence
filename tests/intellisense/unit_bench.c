@@ -924,6 +924,157 @@ test_context (void)
   }
 }
 
+/* One whole accepted line and the words sugg_command_words reports for
+   it, sorted and separated by single spaces ("" for none). */
+typedef struct words_case
+  {
+    const char *line;
+    const char *words;
+  }
+words_case_t;
+
+static const words_case_t words_cases[] =
+{
+  /* What counting only the first word missed. */
+  { "sudo apt update | grep -c x",	"apt grep sudo" },
+  { "cat notes.txt | grep -i todo",	"cat grep" },
+  { "make # rebuild",			"make" },
+  { "a && b || c; d & e |& f",		"a b c d e f" },
+  { "make\nmake install",		"make make" },
+
+  /* Assignments, and the words that run the next one. */
+  { "FOO=1 BAR=2 make -j8",		"make" },
+  { "env A=1 make t",			"env make" },
+  { "nice make",			"make nice" },
+  { "sudo -u root vim f",		"sudo" },
+  { "time -p ls",			"time" },
+  { "x=$(date +%s)",			"date" },
+
+  /* Nested commands are commands too. */
+  { "echo $(git rev-parse HEAD) `date`",	"date echo git" },
+  { "(cd /tmp && ls)",			"cd ls" },
+  { "diff <(ls a) <(sort b)",		"diff ls sort" },
+  { "echo $(date",			"date echo" },
+
+  /* Compound commands: the reserved words and what they run. */
+  { "if grep -q x f; then echo y; fi",	"echo fi grep if then" },
+  { "for f in *; do echo $f; done",	"do done echo for" },
+  { "case $x in a) echo A;; esac",	"case echo esac" },
+  { "{ ls; }",				"ls { }" },
+  { "! grep x f",			"! grep" },
+
+  /* What does not separate commands. */
+  { "echo 'a | b' \"c; d\"",		"echo" },
+  { "echo a\\;b",			"echo" },
+  { "git commit -m \"fix | the\"",	"git" },
+  { "ls 2>&1 | tee log",		"ls tee" },
+  { "cmd >| out; x",			"cmd x" },
+  { "echo ${HOME:-/x}; id",		"echo id" },
+  { "(( i++ )); ls",			"ls" },
+  { "echo $((1+2)); pwd",		"echo pwd" },
+
+  /* Nothing to report. */
+  { "# only a comment",			"" },
+  { "   ",				"" },
+  { "FOO=bar",				"" },
+
+  { 0, 0 }
+};
+
+#define WORDS_MAX	16
+
+struct words_seen
+{
+  int n;
+  char w[WORDS_MAX][32];
+};
+
+static void
+collect_word (const char *word, int len, void *arg)
+{
+  struct words_seen *s = (struct words_seen *) arg;
+
+  if (s->n < WORDS_MAX && len < 32)
+    {
+      memcpy (s->w[s->n], word, (size_t) len);
+      s->w[s->n][len] = '\0';
+    }
+  s->n++;		/* counted even when not kept: overflow shows */
+}
+
+static void
+count_word (const char *word, int len, void *arg)
+{
+  (void) word;
+  (void) len;
+  (*(int *) arg)++;
+}
+
+/* What the shell does with each command word of a kept line. */
+static void
+learn_word (const char *word, int len, void *arg)
+{
+  char name[64];
+
+  if (len <= 0 || len >= (int) sizeof (name))
+    return;
+  memcpy (name, word, (size_t) len);
+  name[len] = '\0';
+  sugg_rank_note_use (name);
+  sugg_lru_flush ();
+  (*(int *) arg)++;
+}
+
+static int
+cmp_word (const void *a, const void *b)
+{
+  return strcmp ((const char *) a, (const char *) b);
+}
+
+static void
+test_command_words (void)
+{
+  struct words_seen s;
+  char got[WORDS_MAX * 33], name[1024];
+  int i, j, r, bad = 0;
+
+  printf ("\n-- context: every command word of an accepted line --\n");
+  for (i = 0; words_cases[i].line; i++)
+    {
+      const words_case_t *c = &words_cases[i];
+
+      s.n = 0;
+      r = sugg_command_words (c->line, (int) strlen (c->line),
+			      collect_word, &s);
+      got[0] = '\0';
+      if (s.n <= WORDS_MAX)
+	{
+	  qsort (s.w, (size_t) s.n, sizeof (s.w[0]), cmp_word);
+	  for (j = 0; j < s.n; j++)
+	    {
+	      if (j)
+		strcat (got, " ");
+	      strcat (got, s.w[j]);
+	    }
+	}
+      if (r != s.n || strcmp (got, c->words) != 0)
+	{
+	  bad++;
+	  sprintf (name, "words: \"%s\" -> \"%s\" (got \"%s\", %d)",
+		   c->line, c->words, got, r);
+	  CHECK (name, 0);
+	}
+    }
+  CHECK ("words: every case in the table", bad == 0);
+
+  s.n = 0;
+  CHECK ("words: bad arguments report nothing",
+	 sugg_command_words (0, 5, collect_word, &s) == 0
+	 && sugg_command_words ("ls", 0, collect_word, &s) == 0
+	 && sugg_command_words ("ls", 2, (sugg_cmdword_fn *) 0, &s) == 0
+	 && s.n == 0);
+}
+
 /* It runs on every keystroke that changes the line. */
 static void
 bench_context (void)
@@ -942,6 +1093,52 @@ bench_context (void)
   ns = (t1 - t0) / 200000.0;
   printf ("context of a %d-byte line: %.0f ns (%d)\n", n, ns, hits);
   CHECK ("bench: a long line's context in under 5 us", ns < 5000.0);
+
+  /* Once per accepted line, from the first redisplay of the next. */
+  hits = 0;
+  t0 = now_ns ();
+  for (r = 0; r < 200000; r++)
+    (void) sugg_command_words (line, n, count_word, &hits);
+  t1 = now_ns ();
+  ns = (t1 - t0) / 200000.0;
+  printf ("command words of a %d-byte line: %.0f ns (%d words)\n",
+	  n, ns, hits / 200000);
+  CHECK ("bench: a long line's command words in under 5 us", ns < 5000.0);
+
+  /* A pasted script can make one line long: the walk must stay linear.
+     A quadratic one takes seconds here. */
+  {
+    static char big[65536 + 1];
+    int k;
+
+    for (k = 0; k + 4 <= 65536; k += 4)
+      memcpy (big + k, "a | ", 4);
+    big[k] = '\0';
+    hits = 0;
+    t0 = now_ns ();
+    (void) sugg_command_words (big, k, count_word, &hits);
+    t1 = now_ns ();
+    printf ("command words of a 64 KiB line: %.3f ms (%d words)\n",
+	    (t1 - t0) / 1e6, hits);
+    CHECK ("bench: a 64 KiB line's command words in under 20 ms",
+	   (t1 - t0) < 20e6 && hits == 16384);
+
+    /* The same line with every command a new name, learnt the way the
+       shell learns a kept line: each word into the ranking table, the
+       result cache emptied after each.  The worst a line can cost at
+       the start of the next. */
+    for (k = 0; k + 8 <= 65536; k += 8)
+      sprintf (big + k, "c%04d | ", k / 8);
+    big[k] = '\0';
+    hits = 0;
+    t0 = now_ns ();
+    (void) sugg_command_words (big, k, learn_word, &hits);
+    t1 = now_ns ();
+    printf ("learning a 64 KiB line of %d new names: %.3f ms "
+	    "(%d ranked)\n", hits, (t1 - t0) / 1e6, sugg_rank_count ());
+    CHECK ("bench: learning a 64 KiB line in under 50 ms",
+	   (t1 - t0) < 50e6 && hits == 8192);
+  }
 }
 
 int
@@ -963,6 +1160,7 @@ main (void)
   test_fuzzy_lookup ();
   test_descriptions ();
   test_context ();
+  test_command_words ();
   bench_50k ();
   bench_descriptions ();
   bench_context ();
