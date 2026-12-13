@@ -1,6 +1,7 @@
 # Bash IntelliSense
 
-GNU Bash 5.3 with two additions for interactive use:
+GNU Bash 5.3, with upstream's official patches through patch level 9, and
+two additions for interactive use:
 
 1. **IntelliSense**, a VS Code-style suggestion popup that appears *while you
    type*, with no TAB press. It suggests commands, directories, files, flags

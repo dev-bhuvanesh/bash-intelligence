@@ -1,14 +1,32 @@
-# GNU Bash 5.3, patch level 0: the SHA-256 of every file in its release,
-# so this tree can be compared with upstream without a network
+# GNU Bash 5.3, patch level 9: the SHA-256 of every file in its release
+# with upstream's official patches bash53-001 to bash53-009 applied, so
+# this tree can be compared with upstream without a network
 # (tests/intellisense/upstream_diff.py).
 #
-# Taken from bash_5.3.orig.tar.xz in the Ubuntu 26.04 (resolute) archive,
+# The release is bash_5.3.orig.tar.xz in the Ubuntu 26.04 (resolute)
+# archive,
 #   sha256 a70de6bb41f5e192534a5a1836b1d7fad9a8d4818a6e1506d70f38441552c17a,
-# as listed in dists/resolute/main/source/Sources.xz,
+# and the patches are debian/patches/bash53-00N.diff from
+# bash_5.3-2ubuntu1.debian.tar.xz in the same archive,
+#   sha256 855d84044d14c7c11cd84e5aa0994961f7de72b932109bb3a18d1f809c9551d4,
+# applied in order with patch -p1.  Both are listed in
+# dists/resolute/main/source/Sources.xz,
 #   sha256 dce0fc8e2a473b26f729b1204fd4c12ae068428f743f96761392a059ab7bbfcd,
 # which dists/resolute/InRelease lists, signed by the Ubuntu Archive
 # Automatic Signing Key (2018), F6ECB3762474EDA9D21B7022871920D1991BC93C.
-# Retrieved and verified 2026-12-13.
+# Retrieved and verified 2026-12-13.  The patch files, each opening with
+# upstream's BASH PATCH REPORT:
+#   6b20f4c023bfcd1431ceb9fb52492e76f349b8a3a71ba35e689d7438e4a8f9d8  bash53-001.diff
+#   7e197bc371fdb2fb5e1de8b27ed09816de475b6492c8c19176a351ceca1d781a  bash53-002.diff
+#   b9acc49bb772adbd5d0d53743cd5039a676463ee5d5b567fde0dc56393a60b85  bash53-003.diff
+#   6f57b8a37c167cf07d84ec4ceb3b4f17ec022993934b6dae948f86c2269d70d3  bash53-004.diff
+#   21f43c88cfcb9bffd094bed40b1a7ea4d8b517ef19b0b4bcd7fb1d143f43839c  bash53-005.diff
+#   64d2ca8dda60564bd0505a851cac166b838fc574e92f7d2fe4f2ab448aff7bc5  bash53-006.diff
+#   89648f56406601a448ee977ff75c83f56a17055722b83bb9a28280306ab39453  bash53-007.diff
+#   a8d99464c359dffa3c6bb1a70452207c7a0928c62544b7f3d6af52d2180f8745  bash53-008.diff
+#   eafa8cd5f93e22a177cd34eba3faad05b207804eba0f72a5d9a01a045d45a3e9  bash53-009.diff
+# GNU's servers, and so upstream's own signatures of the release and the
+# patches, are not reachable from where this was made.
 #
 # That tarball is upstream's bash-5.3 less nine documents Debian excludes
 # as non-free (debian/copyright, Files-Excluded): doc/FAQ,
@@ -82,7 +100,7 @@ e7c55fab9ec21cf161823babef9cca1e1b7fa46695e393b09dd20af87e43c494  builtins/cd.de
 ea4b02acfbe1e86ca4c8e48467bcb7a62b34bc35e160a484f6d52c28e1741a57  builtins/echo.def
 2762f95d4126f8b4b95c737201028043a0ce6360087707cec57b4a93bfec84b5  builtins/enable.def
 17beb75fd2a6e6e8a6d66712e8b942744efb7f07eaf08d861cd15709d845e5e0  builtins/eval.def
-f7a500b1523fa5f9a1ed07371d832ba084c2639aa3138309702f2101c2947c0f  builtins/evalfile.c
+e4a794fc29c1d1b5b27124cd16d181fb35f536e8b3c2de1e23ca3054f0e7b410  builtins/evalfile.c
 063da6502b5472c1a126f86fcdb4fc8c351ae1d3a1510cb2167ff0b6be3b066f  builtins/evalstring.c
 9c7eec0d33255fc89967e9a4ccaf1bfb15fda9b32aac49c08f9e0a947dc85589  builtins/exec.def
 deefcffd748ff51f77aac8c0705e1954e2b3f7194b47574166b9e2363081bd72  builtins/exit.def
@@ -334,7 +352,7 @@ aaaacacf60008dd3a15a392db20d56eb180cc2ce0d71ff00b16d723e8a5fa3b8  include/timer.
 76e919132cfaa1fbc5350a23ad51128cea29a06217081d5f939f89a51bd39e92  include/unlocked-io.h
 d88d0583932086cce7dc4a4db18407c084991b1574383c833579ca9ce2f2a50b  input.c
 e5be76416b310ab4310ad6641e94911efb0e97ebe7b3d5944430501a8c98ce44  input.h
-df9585646fdd1463b61099d26b0dbb69d1c6ab5869856f7a99b8aaeaaab34de5  jobs.c
+5a2aa2da822295dd437de1ec185e867c2a0416b992a1c673ae37494136d4f4c3  jobs.c
 9d7fe9e1d7b45ca51870e6f171ca6e4a58fb74c9c07626117537ac5575dc8ce2  jobs.h
 fbd060765ec9d8f1db48b90b60158a580f92d801b051599ca32949a56fca20f8  lib/glob/Makefile.in
 f0a7e25ca4b2cddabf17d41b720282073bb28afd6f259bff98fe7c22908620f1  lib/glob/collsyms.h
@@ -346,7 +364,7 @@ ee9b093c47ad68510bd14c0841bed73c83b4d0deffafd2a5f9371ff67d743ca7  lib/glob/doc/M
 310d4d912bb26d678089915112e68a9faf55ca0d1028c2bd0597c6bdabc864be  lib/glob/gm_loop.c
 9bad1886026e8857be9e72f0011a8d4a0b6185c187697d09544e5293dca1390e  lib/glob/gmisc.c
 1e78398ae5088b6cee6fb5cf326692e65196bb530abccbb5e79ef318880f40d4  lib/glob/sm_loop.c
-f6ee430eec571f5c8a719b24a7d6bc3aa383283d78126ecc57413bd23c70ea9d  lib/glob/smatch.c
+8b0fdfd61aa053f5d0624986bac78df826f122bf47755d349d12f9c47e7bc0e5  lib/glob/smatch.c
 8d3e0641e9f5e8bb329157d462977855ebce06a5df82b7f9f67ca9937b1c421f  lib/glob/strmatch.c
 faa0bcbad94c2faf5d42d2653880a346c8498bb0abf08aff5b339c2815f7e130  lib/glob/strmatch.h
 ecc2666b3ba14c2e888c604237ff4c6c2c637afb8a669a5d103c2b0649f402cb  lib/glob/xmbsrtowcs.c
@@ -483,8 +501,8 @@ aec244574a07e72bdbfdc5d5ef1a98f304497a7b68079a954607d3a019996cab  lib/readline/e
 8931c3fa1d083a890d90abb922b5a8c551b913175c140ed54b7e7840696aa491  lib/readline/history.c
 5b8762c1086f62ed54567e258a72183b384534f57453d07f57085a03187a270a  lib/readline/history.h
 23342c5bbe08683b7c71e3e5d2ca340f91a14855f7d88293c9906e0f93619e8f  lib/readline/histsearch.c
-28bfd8157409584cfb110f6056fb28d77eafc8d4e47188763eab6077795bdf68  lib/readline/input.c
-f265ffa4799888275261e7c4502fa8d67d712995e6bb6121587f604257babbd2  lib/readline/isearch.c
+1682c0a628f521e7b8b04d162c4aec8ba28272fe3af2d0c036ece45859624f22  lib/readline/input.c
+8c749da6db509cf65a6a6633e6c4348c6f94556f7e35855d9a77280a4d869177  lib/readline/isearch.c
 0d341e14cb6b2f5408de53c9aacf5f4a032d914260a084af6f375289288c3dff  lib/readline/keymaps.c
 4c42c3c5d2bb3aba10c7e7f27dd79841f30857fde61c6c85bf67f4f2ac1befc4  lib/readline/keymaps.h
 404368c6146d4e72f7b1877d79dae960734d4b8e1cba1a12e8912baa59e9b569  lib/readline/kill.c
@@ -529,7 +547,7 @@ d622732d0c82f6810c60c4cd97da80220bd8b949407e237996371b39050182a5  lib/readline/v
 fcab7a9bf239ca9aa211c8d6e831c5d391cdbfe8534d93a5e78b45bf67c1a10b  lib/readline/xmalloc.c
 bb1a1618cd56fdf4308026ba87adcdb7bb96e844228618ed8fe9ccbbd0466c6e  lib/readline/xmalloc.h
 65bed62026b559ab851a5ed3c6d1d3f41262da28ec19cc212f165f9a167df5ef  lib/sh/Makefile.in
-4ac7694ad542a0bed63e6ae7ccd9c32cb9f497085e35dbcd917dc66912bc7b12  lib/sh/anonfile.c
+2de459480d425169c5a0017d29a634b5b226cef234e3818a11daa95c504af288  lib/sh/anonfile.c
 c82c0d5bf52de930f22039291e20192b6c21729b67d67f735c698c0fea7f35f6  lib/sh/casemod.c
 fbff1ee1de083642c16eeedfaa02c6cc2c47d63fb056087617a81ea2e3bb5870  lib/sh/clktck.c
 d60d118453dde2116e4f186a3c38823d41fe323383912e149921a316f7779656  lib/sh/clock.c
@@ -590,7 +608,7 @@ ce0386ed0c7a39ffedef2ee531575780d6210ce105835f6b8f1b37f5a0d0c72f  lib/sh/strtoim
 3b159e4662ca08cd5f1b0d10ab2a5b5d66751d61b2dc5fa3081cadeb035af806  lib/sh/strtoul.c
 f051a54d70d98ad6ddd80f1d11105bd3a9a8ebdd312287ca7991eaf546b389ab  lib/sh/strtoull.c
 b6b93928c1f24b0c41918515393a60fb0b323b01f2f31a4411c246ea4a901332  lib/sh/strtoumax.c
-75b7495881561d0df055727dca91fcd30a48725df5d054919b1f5b848aeb3c4e  lib/sh/strtrans.c
+7021bee1aec2d04b40393d0fecca12d80f079176fc758da1995db80f4453df46  lib/sh/strtrans.c
 38b90cb43427fdc013bebfba07497f6c169e2726f8a2a2bfc4504dc8187efa2f  lib/sh/strvis.c
 3ba3fddac3c35d1dd639ec439ee6f2973eb606330fce21dbef53ac47d95db6cf  lib/sh/timers.c
 b37e94e6c0d27aeb7b89b252663bc0e6e5494abed84c1e1af8c01e245f7585f5  lib/sh/times.c
@@ -676,7 +694,7 @@ e77d1268c92ea390b6684f40048c32c26680a217c5a87244e47fa462736c886d  make_cmd.h
 076a16d00c5b065137b3d2730d2b94a1f6c89a1bbb5d2f4bd72d31e00947e27f  parse.y
 5732e888d67e969601f4a1fe6f8c418d2754490936eeeaa4fbe7be44a598993b  parser-built
 087545c54dae1520dd95b5963398b35f6b55498c910d21ceefb632108465e9a8  parser.h
-b6b424f53c47b063c6c203ec305c588299faf1ee794a407bb4c7ad02c427245a  patchlevel.h
+5c9368ab30a088b6098ec5b1e29d0dba61da830d578acadd4f2df076545e184a  patchlevel.h
 35f069f1edc320fde65a212974e78ee6ef3c2e2aba56c1cb267f819e58149a5e  pathexp.c
 413dc1e1eee11b2ac1cb452b2a6db9becabb2531737542a51e0fd5d6aa342dca  pathexp.h
 647fed384411bedd5f5ef8ca2b2dfa62e2173368caae09245d78f1713d46e09d  pathnames.h.in
@@ -791,7 +809,7 @@ cd30b4c59ca8aa5f909e22e029592d3defedf1cdb7fea4b997561a4e02813464  sig.c
 79bd107f3dbc58ce09be9b0081023b6c8505e0cbbe079933b5b4be94e71daa8e  siglist.c
 50b8c6383287a8e1f1bb0b9a1d72a0990649195692f5f41b9136826086e3351c  siglist.h
 8301f756648053b310a7701930c8c6949a2eee4f70922218151db82ff3c182c5  stringlib.c
-cf96a7f33e7f9281f18c7b02d8840ad2d817f14243dd38377f8090249a7edf85  subst.c
+501f0941105ce39281f3c60c8e5853d8e77f1558ca2383e1757b8c2cc0a3ba56  subst.c
 4c3284b23a1977c632c890836a2cd8049c74db65c74a32a565efa4c551026047  subst.h
 156b410927a5928780c96db651c2a4bd087833d38edff8fe5a702c8c89ca028e  support/Makefile.in
 b57bc298acafbce8084a2273862463040ff8beba37dbe4f71ea9f67b347d9afb  support/SYMLINKS
@@ -1338,7 +1356,7 @@ fafcd5ea56c9896c3e74f88ebf9f76b82f0c9410878f3aee9c082aba2cfde87c  tests/procsub2
 a79997269bc8560fcd2422a478b7c4878ccc448eac81e10ac58a590dc37769a9  tests/quote2.sub
 782364683daa918237234d98424d728d49cd2bcf13602df2c4dc0274edf1d9f4  tests/quote3.sub
 7704cc5aaa12257340b0f1fee7b543a8b7e5ebdb9acd830a212a7f1d8ece1193  tests/quote4.sub
-23cd4a235261d1b577a57ed8c4ca155b21319884a8bcedf2c33bcf8598af42e3  tests/quotearray.right
+64324de7c06a64a9280aa8ee8683a5096e81c42feb6c1fcc7c48567cf27f6707  tests/quotearray.right
 f36072b0ff41efd2e47961c635c53d54c0b90a5cdaf80d4eec4885b6e0df7e13  tests/quotearray.tests
 0624e76ea2e18552b7ccaf10c002874f8c50149490b2c1d5e4517b1c6d3d41c6  tests/quotearray1.sub
 e5e697ca2f58d45bdad203f64a4405ca6a2fad0579aa2dceccea952b3ac02d22  tests/quotearray2.sub
@@ -1564,7 +1582,7 @@ a5b8e8938f536c45e3634b74c1b58032ddaeef9f53b9c5eabb7d702559d52034  tests/vredir4.
 fa7343f2b71ee0fddd9c7df97e7341b5c8dee6e88244ba272b2f297d799b6ad4  tests/vredir6.sub
 509f5a7249b4cb818ee7a68ceeb242df54c33ddf65341d3763c832638e7fc3fd  tests/vredir7.sub
 38cfbf6c13f9856d2af88f2a1c3b4973118857649f63549106ad090b52a5e8df  tests/vredir8.sub
-64a9c9fcdf6d6c1f80cc240ac89aec7d1d2bae076acdeff00e6cebcea098ed7c  trap.c
+20bdceb8de0fe35dde24e4b77e05e54573dd3cab286309bee0ae68c46572387b  trap.c
 716f8cf993ef1cadf4494a1c7fbcae646f6407f25a46a4822c355fae39a33cf6  trap.h
 0c644125cbc0f0e7406045f6d3e7fafb7e9c1320d03b1f6afac14a22ad668ab4  unwind_prot.c
 e1a4fe78d9519c26cbbb9c313ae1dbd8afe550d39251a9d4a08309fb9db8214a  unwind_prot.h

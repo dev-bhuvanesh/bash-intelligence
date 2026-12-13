@@ -65,7 +65,8 @@ There is no `intellisense/` subdirectory. `SUGGOBJ`
 11 unwired.
 
 **S4. Five upstream files differ from vanilla.** *(verified 2026-12-13
-against the release)* `bashline.c`, `Makefile.in`, `builtins/Makefile.in`,
+against the release, and again against it at patch level 9 once O7 was
+closed)* `bashline.c`, `Makefile.in`, `builtins/Makefile.in`,
 `lib/readline/Makefile.in` and, since `2c18b7c`, `MANIFEST` (without the
 feature's files a `support/mkclone` tree could not build). Every change
 in them is an addition; the only `-` lines are upstream lines that
@@ -309,7 +310,11 @@ not.** *(2026-12-13)* ftp.gnu.org and its mirrors are refused by the
 proxy. archive.ubuntu.com serves files over HTTPS (directory listings
 answer 403), and the container's `ubuntu-archive-keyring.gpg` verifies
 `dists/*/InRelease`, whose hashes pin `Sources.xz`, whose hashes pin
-each source file. That is how `upstream-bash-5.3.sha256` was made.
+each source file. That is how `upstream-bash-5.3.sha256` was made. The
+same chain pins the `.debian.tar.xz`, whose `debian/patches/bash53-00N.diff`
+are upstream's official patches (each opens with upstream's "BASH PATCH
+REPORT") redone as `-p1` diffs; each bumps `PATCHLEVEL`, so they apply
+only in order.
 
 ---
 
@@ -438,10 +443,11 @@ an expanding caller unquotes the string); a mutant without either fails
 part of the environment, like `PATH`, and still reaches the command when
 `/bin/sh` is bash.
 
-**O7. Upstream's official patches are not applied.** *(opened
-2026-12-13)* The tree is 5.3 patch level 0; `bash53-001` to `-009`
-exist (Ubuntu 26.04 ships them), including a readline segfault on
-Ctrl+C in reverse i-search (009). Applying them touches core files,
-so the owner decides. If applied, regenerate
-`tests/intellisense/upstream-bash-5.3.sha256` from the patched release
-(E5 says how to get a verified copy).
+**O7. Closed 2026-12-13.** The tree was 5.3 patch level 0. On the
+owner's go-ahead, upstream's `bash53-001` to `-009` were applied in
+order, in one commit of their own (`git log -- patchlevel.h`), from
+Ubuntu's verified source package (E5); the patched files match the
+patched release byte for byte, and `upstream-bash-5.3.sha256` was
+regenerated from it, its header recording each patch's SHA-256. The
+patches touch none of the five files of S4. A further official patch
+means the same again: apply it, then regenerate the manifest.

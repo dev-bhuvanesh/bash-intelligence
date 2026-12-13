@@ -11,11 +11,14 @@ update this file in the same session.
 
 ## Project overview
 
-This is **GNU Bash 5.3 source**, at patch level 0, with two custom
+This is **GNU Bash 5.3 source** at patch level 9, with two custom
 features grafted on.
 The base commit is `005ba84 "BASE: Bash 5.3 project"`, which already
 contained the whole Phase-0 feature; everything after it was added in
-later sessions.
+later sessions. That base was the 5.3 release itself, patch level 0;
+upstream's official patches `bash53-001` to `bash53-009` were applied
+later, in one commit of their own (`git log -- patchlevel.h` finds it).
+They change none of the five files the graft touches.
 
 1. **Bash IntelliSense** — a VS-Code-style live suggestion popup for the
    interactive line editor. It appears *while you type*, with no TAB
@@ -36,11 +39,12 @@ that is not interactive — and both self-disable cleanly.
 Only **five** upstream tracked files differ from vanilla: four build and
 shell files, plus `MANIFEST`, which lists the new files. Everything else
 is net-new files. `tests/intellisense/upstream_diff.py` checks exactly
-that on every run, against the SHA-256 of every file in the upstream
-release (`tests/intellisense/upstream-bash-5.3.sha256`, whose header
-records how it was obtained and verified). The base commit already
-carries the Phase-0 edits to these files, so git alone cannot show the
-whole graft; what later sessions changed in them is:
+that on every run, against the SHA-256 of every file in upstream Bash
+5.3 at the same patch level
+(`tests/intellisense/upstream-bash-5.3.sha256`, whose header records
+how it was obtained and verified). The base commit already carries the
+Phase-0 edits to these files, so git alone cannot show the whole graft;
+what later sessions changed in them is:
 
 ```sh
 git diff 005ba84 -- bashline.c Makefile.in builtins/Makefile.in \
@@ -586,17 +590,7 @@ stale text.
    *said*. Its module table still lists `cheats.c/.h`, which no longer
    exists. Read it for rationale; do not read it as current state, and
    do not rewrite it — editing a transcript falsifies the record.
-2. **Upstream's official patches are not applied.** The tree is Bash 5.3
-   at patch level 0. Upstream has since issued `bash53-001` to `-009`
-   (the set Ubuntu 26.04 ships), fixing among others a segfault on
-   Ctrl+C during a reverse i-search (009), a crash on restoring a
-   signal's default disposition in a subshell (005), and redirections
-   of a no-fork command substitution that act on the enclosing command
-   (007). Applying them edits core shell and readline files and moves
-   the baseline, so it is the owner's call; the manifest that
-   `upstream_diff.py` reads would then be regenerated from the patched
-   release.
-3. **The unwired modules still need their integration design.** Two
+2. **The unwired modules still need their integration design.** Two
    decisions are open: every database add is mirrored into a live
    prefix index's sorted array with a `memmove`, so reloading n records
    into a live index costs O(n²) and a reload protocol is needed; and

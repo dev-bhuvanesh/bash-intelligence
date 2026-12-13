@@ -42,8 +42,8 @@ State of this checkout, verified 2026-12-13.
 | Fact | Value |
 |---|---|
 | Remote | `origin` = GitHub `dev-bhuvanesh/bash-intelligence` (`main` plus working branches) |
-| Base | GNU Bash 5.3 upstream, patch level 0, commit `005ba84` |
-| Upstream check | `tests/intellisense/upstream_diff.py`: every upstream file present, only the five of §5 differ, against `upstream-bash-5.3.sha256` |
+| Base | GNU Bash 5.3 upstream, commit `005ba84` (patch level 0); upstream's official patches `bash53-001` to `-009` applied since, in one commit of their own, so the tree is at patch level 9 |
+| Upstream check | `tests/intellisense/upstream_diff.py`: every upstream file present, only the five of §5 differ, against `upstream-bash-5.3.sha256` (5.3 at patch level 9) |
 | Tracked build products | **None** since `698dddc`; `.gitignore` covers them |
 | Configured / built? | Not in a fresh clone — run `./configure && make` first ([§3](#3-build)) |
 | `.termlib/` | tracked `libtinfo.so` symlink, the link-time shim of [§3.1](#31-terminfo-is-load-bearing) |
@@ -527,11 +527,7 @@ Recorded so nobody rediscovers them.
 2. **`OLD_CHAT_CONTEXT.md` is a `[CHAT]`-tagged transcript**, not an
    inventory. Its module table still lists `cheats.c`. Read it for
    rationale; do not read it as current state, and do not rewrite it.
-3. **Upstream's official patches `bash53-001` to `-009` are not
-   applied.** They fix real bugs, a readline segfault among them, but
-   edit core files and move the baseline; the owner decides. See the
-   root CLAUDE.md, known issue 2.
-4. **Integration of §5.2 has open design questions**: a live prefix index
+3. **Integration of §5.2 has open design questions**: a live prefix index
    mirrors every database add with a `memmove`, so a bulk reload is
    O(n²) and needs a reload protocol; `pcache.c` and `lazydesc.c` need a
    point between commands, outside redisplay, at which to write and
