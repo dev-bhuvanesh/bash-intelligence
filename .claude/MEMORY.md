@@ -258,23 +258,23 @@ answers "nothing" rather than guess. *(2026-12-13)* Ranking learns from the
 same walk: every command word of a kept line counts (O5).
 
 **D15. Browsing is a move of the history position, not a key.**
-*(2026-12-13)* Only the engine's arrows set `hist_browsing`, so C-p, a
-search ended mid-word with ESC or C-j, operate-and-get-next and vi's `k`
-recalled a line under a popup, and the next Up wrote a suggestion over it
-(`zzhr` became `zzhr_bzhr`). In readline 8.3 every history command moves
-`where_history()` — the non-incremental and prefix searches too, through
-`make_history_line_current` — and an aborted search does not, so the hook
-latches on a move. `line_begin()` measures from `history_length`, where
-readline starts each line, so operate-and-get-next's pre-loaded line
-counts. An empty line ends browsing.
+*(2026-12-14, `dedca99`)* Only the engine's arrows used to set
+`hist_browsing`, so C-p, a search ended mid-word with ESC or C-j,
+operate-and-get-next and vi's `k` recalled a line under a popup, and the
+next Up wrote a suggestion over it (`zzhr` became `zzhr_bzhr`). In readline
+8.3 every history command moves `where_history()` — the non-incremental and
+prefix searches too, through `make_history_line_current` — and an aborted
+search does not, so the hook latches on a move. `line_begin()` measures
+from `history_length`, where readline starts each line, so
+operate-and-get-next's pre-loaded line counts. An empty line ends browsing.
 
-**D16. The terminal's special characters belong to readline.** With
-`bind-tty-special-chars` on (the default), `rl_prep_terminal` rebinds
-the erase, kill, word-erase and literal-next characters at every prompt,
-over whatever was bound. The engine's binding of the erase character -
-DEL on most terminals - has therefore never run: BACKSPACE did not end
-browsing, though the docs said it did. Such a key is recognised by
-`rl_last_func` instead (`rl_rubout` for BACKSPACE).
+**D16. The terminal's special characters belong to readline.**
+*(2026-12-14, `dedca99`)* With `bind-tty-special-chars` on (the default),
+`rl_prep_terminal` rebinds the erase, kill, word-erase and literal-next
+characters at every prompt, over whatever was bound. The engine's binding
+of the erase character — DEL on most terminals — has therefore never run:
+BACKSPACE did not end browsing, though the docs said it did. Such a key is
+recognised by `rl_last_func` instead (`rl_rubout` for BACKSPACE).
 
 ---
 
@@ -340,8 +340,8 @@ only in order.
 ## T — Tests
 
 **T1. `sh tests/intellisense/run.sh` runs 13 suites — 15 runs with the
-two sanitizer passes — 1,404 assertions.** *(verified 2026-12-13,
-locally and in CI run `49127792764`)*
+two sanitizer passes — 1,404 assertions.** *(verified 2026-12-14,
+locally and in CI run `49182247008`)*
 
 | Suite | Count |
 |---|---|
