@@ -105,7 +105,8 @@ static int pending_suppress = 0;	/* set right after an accept/close */
 
 static rl_voidfunc_t *orig_redisplay = 0;
 static int in_hook = 0;
-static int hist_browsing = 0;		/* browsing history with the arrows */
+static int hist_browsing = 0;		/* the line was recalled from history */
+static int hist_pos_seen = 0;		/* where_history () at the last look */
 
 /* Per-line state.  The application's context hook is asked once per
    line, at the first redisplay after readline has started reading it;
@@ -1418,6 +1419,10 @@ line_begin (void)
   suppress_sig = 0;
   pending_suppress = 0;
   hist_browsing = 0;
+  /* Readline starts every line at the end of the history list.  Measured
+     from there, not from where it stands now, so a line that a startup
+     hook has already recalled - operate-and-get-next's - counts as one. */
+  hist_pos_seen = history_length;
   dir_browser_reset ();
   preview_forget ();
 }
@@ -1669,10 +1674,35 @@ sugg_redisplay_hook (void)
       return;
     }
 
-  /* Walking the command history with the arrow keys should not throw
-     a popup over the line being recalled.  The popup stays hidden
-     until the user edits the recalled line - SPC or BACKSPACE clear
-     this state - or runs it. */
+  /* Walking the command history should not throw a popup over the line
+     being recalled: the next Up would move the highlight and preview a
+     suggestion over the recalled command, instead of stepping further
+     back.  The arrows say so when they fall through to history; every
+     other way back - C-p and C-n, M-< and M->, the searches, vi's k,
+     operate-and-get-next - moves readline's history position, so a move
+     since the last look means the same.  An aborted search never moves
+     it, so what was typed gets its popup back.  Looked at only here,
+     after the blocked states: a move made while one lasted (vi command
+     mode, a search) is seen once it ends.  The popup stays hidden until
+     the user edits the recalled line with SPC or BACKSPACE, empties it,
+     or runs it.
+
+     BACKSPACE is known by the command it ran, not by the engine's
+     binding: readline binds the terminal's erase character to
+     backward-delete-char afresh for every line (bind-tty-special-chars),
+     over that binding, so on most terminals the key never reaches
+     sugg_cmd_backspace.  An empty line has nothing recalled left to
+     protect, and Down back to it, or C-u, is where a new command
+     starts. */
+  if (where_history () != hist_pos_seen)
+    {
+      hist_pos_seen = where_history ();
+      hist_browsing = 1;
+    }
+  else if (rl_last_func == rl_rubout)
+    hist_browsing = 0;
+  if (rl_end == 0)
+    hist_browsing = 0;
   if (hist_browsing)
     {
       sugg_popup_clear ();
@@ -2099,7 +2129,9 @@ sugg_cmd_next (int count, int key)
 /* SPC and BACKSPACE resume suggestions after history browsing: they
    are the first real edit of a recalled line, and the point at which
    the user wants to see candidates again.  Both otherwise do exactly
-   what the keys did before. */
+   what the keys did before.  The terminal's erase key usually ends up
+   bound to rl_rubout by readline itself instead; the redisplay hook
+   recognises that one. */
 static int
 sugg_cmd_space (int count, int key)
 {

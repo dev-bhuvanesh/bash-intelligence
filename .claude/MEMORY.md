@@ -192,7 +192,7 @@ escape sequences. Using it as a pending-input test **silently tripled the
 debounce interval** — and the code was found still doing so in December
 2026 (key-to-frame 151 ms at a 50 ms setting). `debounce_defer_p()` now
 checks `rl_pending_input`, `_rl_pushed_input_available()` and
-`_rl_input_queued(0)` (`suggestion.c:1582-1583`), and keyboard macros skip
+`_rl_input_queued(0)` (`suggestion.c:1587-1588`), and keyboard macros skip
 the debounce entirely (a 38-key macro took 5.62 s).
 
 **D5. The renderer never queries the terminal.** *(2026-12, replaces the
@@ -240,7 +240,7 @@ a hash to the hot path for no gain.
 **D12. A line is learned only once the shell has kept it.** *(2026-12)*
 The engine used to learn every RETURN, so a command typed with a leading
 space to keep it out of history — a password on a command line — came back
-as a suggestion. `history_settle()` (`suggestion.c:1364`) learns a line only
+as a suggestion. `history_settle()` (`suggestion.c:1365`) learns a line only
 if the shell's history list grew by it (or folded it into a duplicate).
 
 **D13. Fall-throughs run the key's previous binding.** *(2026-12)*
@@ -256,6 +256,25 @@ flags and a quoted commit message got git subcommands. `ctxparse.c` is a
 heuristic over the typed text, not the shell's parser; when unsure it
 answers "nothing" rather than guess. *(2026-12-13)* Ranking learns from the
 same walk: every command word of a kept line counts (O5).
+
+**D15. Browsing is a move of the history position, not a key.**
+*(2026-12-13)* Only the engine's arrows set `hist_browsing`, so C-p, a
+search ended mid-word with ESC or C-j, operate-and-get-next and vi's `k`
+recalled a line under a popup, and the next Up wrote a suggestion over it
+(`zzhr` became `zzhr_bzhr`). In readline 8.3 every history command moves
+`where_history()` — the non-incremental and prefix searches too, through
+`make_history_line_current` — and an aborted search does not, so the hook
+latches on a move. `line_begin()` measures from `history_length`, where
+readline starts each line, so operate-and-get-next's pre-loaded line
+counts. An empty line ends browsing.
+
+**D16. The terminal's special characters belong to readline.** With
+`bind-tty-special-chars` on (the default), `rl_prep_terminal` rebinds
+the erase, kill, word-erase and literal-next characters at every prompt,
+over whatever was bound. The engine's binding of the erase character -
+DEL on most terminals - has therefore never run: BACKSPACE did not end
+browsing, though the docs said it did. Such a key is recognised by
+`rl_last_func` instead (`rl_rubout` for BACKSPACE).
 
 ---
 
@@ -321,12 +340,12 @@ only in order.
 ## T — Tests
 
 **T1. `sh tests/intellisense/run.sh` runs 13 suites — 15 runs with the
-two sanitizer passes — 1,394 assertions.** *(verified 2026-12-13,
+two sanitizer passes — 1,404 assertions.** *(verified 2026-12-13,
 locally and in CI run `49127792764`)*
 
 | Suite | Count |
 |---|---|
-| `integration_pty.py` | 179 |
+| `integration_pty.py` | 189 |
 | `incremental_test.c` | 155 |
 | `datalayer_test.c` | 149 |
 | `efficiency_test.c` | 132 (+132 sanitized) |

@@ -115,6 +115,9 @@ does what it did before, including anything your `~/.inputrc` binds to it.
 
 Accepting a command such as `cd` inserts it with a trailing space and opens
 the matching list straight away. Nothing is executed until you press Enter.
+A line brought back from the history, with the arrows, Ctrl+P, a search or
+any other history command, gets no popup, so Up keeps going back; Space,
+Backspace or clearing the line brings suggestions back.
 Ctrl+C, Ctrl+D, Ctrl+L and a single Esc are deliberately left unbound. The
 popup's own commands are named (`intellisense-next`,
 `intellisense-dismiss`, …), so `~/.inputrc` can bind them to other keys.

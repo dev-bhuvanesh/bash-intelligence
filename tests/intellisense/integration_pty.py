@@ -255,7 +255,8 @@ def make_cmd(name):
 def main():
     os.makedirs(BIN, exist_ok=True)
     for nm in ("zzdeb_alpha", "zzdeb_beta", "ecaa_zz", "ecbb_zz",
-               "zzq&x", "zzrk_alpha", "zzrk_beta"):
+               "zzq&x", "zzrk_alpha", "zzrk_beta", "zzhr", "zzhr_a",
+               "zzhr_b"):
         make_cmd(nm)
 
     T = path("is_test")
@@ -1351,6 +1352,85 @@ def main():
     p = popup_text(t)
     check("history: no 'cd DIR' lines at the command position",
           "cd" in p and "cd Projects" not in p, t)
+    t.send(b"\x15", settle=0.4)
+    t.close()
+
+    # ---- 41. a line recalled from history keeps the popup away -----
+    # Only the arrows used to count as browsing.  C-p, a search ended
+    # mid-word, operate-and-get-next and vi's k all recalled a line under
+    # a popup, and the next Up moved its highlight - writing a suggestion
+    # over the recalled command - instead of stepping further back.  And
+    # BACKSPACE never ended browsing: readline binds the terminal's erase
+    # key itself at every prompt, over the engine's binding.
+    def seeded():
+        t = new_shell(env={"HISTFILE": ""})
+        for line in (b"echo hist_first", b"zzhr", b"echo hist_last"):
+            t.send(line + b"\r", settle=0.5)
+        t.buf = b""
+        return t
+
+    def edit_line(t):
+        return t.screen.line(t.screen.r).rstrip()
+
+    t = seeded()
+    t.send(b"\x10\x10", settle=0.8)          # C-p C-p: "zzhr"
+    check("recall: C-p brings a line back without a popup",
+          edit_line(t) == "$ zzhr" and not shaded_rows(t), t)
+    t.send(b"\x1b[A", settle=0.6)            # Up: one further back
+    check("recall: Up after C-p steps further back in history",
+          edit_line(t) == "$ echo hist_first", t)
+    t.close()
+
+    t = seeded()
+    t.send(b"\x12zh", settle=0.5)            # C-r: found mid-word
+    t.send(b"\x1b", settle=0.9)              # ESC ends the search
+    check("recall: a search ended with ESC leaves no popup",
+          edit_line(t) == "$ zzhr" and not shaded_rows(t), t)
+    t.send(b"\x1b[A", settle=0.6)
+    check("recall: Up after the search steps further back in history",
+          edit_line(t) == "$ echo hist_first", t)
+    t.close()
+
+    t = seeded()
+    t.send(b"zzh", settle=0.8)
+    t.send(b"\x12zh", settle=0.5)
+    t.send(b"\x07", settle=0.9)              # C-g: abort the search
+    check("recall: an aborted search gives back the typed word's popup",
+          edit_line(t) == "$ zzh" and shaded_rows(t), t)
+    t.close()
+
+    t = seeded()
+    t.send(b"\x10\x10\x10", settle=0.5)      # "echo hist_first"
+    t.send(b"\x0f", settle=0.9)              # C-o: run it, load "zzhr"
+    check("recall: the line operate-and-get-next loads gets no popup",
+          edit_line(t) == "$ zzhr" and not shaded_rows(t), t)
+    t.close()
+
+    t = seeded()
+    t.send(b"set -o vi\r", settle=0.5)
+    t.send(b"\x1b", settle=0.9)              # command mode
+    t.send(b"kkkA", settle=0.9)              # back to "zzhr", append
+    check("recall: a line vi's k recalls gets no popup in insert mode",
+          edit_line(t) == "$ zzhr" and not shaded_rows(t), t)
+    t.close()
+
+    t = seeded()
+    t.send(b"\x1b[A\x1b[A", settle=0.8)      # the arrows: "zzhr"
+    t.send(b"\x7f", settle=0.8)              # BACKSPACE: an edit
+    check("recall: BACKSPACE after browsing brings suggestions back",
+          edit_line(t) == "$ zzh" and shaded_rows(t), t)
+    t.send(b"\x15", settle=0.4)
+    t.send(b"\x1b[A", settle=0.5)
+    t.send(b"\x1b[B", settle=0.5)            # Down: back to the new line
+    t.send(b"zzh", settle=0.8)
+    check("recall: back on the new line, typing gets suggestions",
+          edit_line(t) == "$ zzh" and shaded_rows(t), t)
+    t.send(b"\x15", settle=0.4)
+    t.send(b"\x10\x10", settle=0.5)
+    t.send(b"\x15", settle=0.4)              # C-u empties the recalled line
+    t.send(b"zzh", settle=0.8)
+    check("recall: an emptied line gets suggestions again",
+          edit_line(t) == "$ zzh" and shaded_rows(t), t)
     t.send(b"\x15", settle=0.4)
     t.close()
 

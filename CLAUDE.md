@@ -236,7 +236,10 @@ suites.
   **previewed inline** into the edit line; Right or RETURN accepts;
   RETURN again executes; ESC ESC (emacs mode) dismisses and restores
   what was typed; TAB hands over to readline completion. A bare ESC is
-  never bound.
+  never bound. A line recalled from the history — by the arrows, C-p,
+  a search, M-<, operate-and-get-next, vi's `k`, anything that moves
+  readline's history position — gets no popup, so Up keeps stepping
+  back; SPC, BACKSPACE, emptying the line or running it ends that.
 * **Composable bindings** — the key commands are named
   (`intellisense-next`, `intellisense-dismiss`, …) and can be bound in
   `~/.inputrc`. With no popup showing, each key runs whatever it was
@@ -364,11 +367,11 @@ sh tests/intellisense/run.sh
 ```
 
 **Thirteen suites — fifteen runs, counting the two sanitizer passes —
-1,394 assertions**, all must pass:
+1,404 assertions**, all must pass:
 
 | Suite | Count | Covers |
 |---|---|---|
-| `integration_pty.py` | 179 | the live shell over a pseudo-terminal |
+| `integration_pty.py` | 189 | the live shell over a pseudo-terminal |
 | `incremental_test.c` | 155 | change detection, targeting, consistency |
 | `datalayer_test.c` | 149 | model, store, databases, versioning |
 | `efficiency_test.c` | 132 | dedup, lazy resolution, bounded retrieval (+ sanitizer run) |
@@ -550,7 +553,16 @@ user-visible and hard to recover from.
   Interrupt, EOF and clear-screen belong to readline and the shell.
   If a future change needs them, clear the popup first and delegate.
 * **Arrow keys** must remain usable for history when no popup is showing;
-  history browsing must not summon the popup (`hist_browsing`).
+  history browsing must not summon the popup (`hist_browsing`). Browsing
+  is recognised by readline's history position moving
+  (`where_history()`), not by which key moved it.
+* **The terminal's special characters are readline's.** With
+  `bind-tty-special-chars` on (the default), readline binds the erase,
+  kill, word-erase and literal-next characters afresh at every prompt,
+  over anything the engine bound at startup — so the engine's binding of
+  DEL, the usual erase character, never runs. Recognise such a key by
+  the command it ran (`rl_last_func`), as the redisplay hook does for
+  BACKSPACE.
 * **Backspace and delete** must edit at full speed; only the suggestion
   refresh may lag.
 * **Blocked states**: do nothing while `RL_STATE_DONE`, `ISEARCH`,

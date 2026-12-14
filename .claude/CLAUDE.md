@@ -107,10 +107,13 @@ the change achieves. Check every one before declaring work done.
 5. **Key bindings must fall through.** With no popup visible every bound
    key runs what it was bound to before the engine bound it — the stock
    function, or the user's own inputrc function or macro, with its numeric
-   argument.
+   argument. The terminal's erase, kill, word-erase and literal-next
+   characters are not the engine's to keep: readline rebinds them at
+   every prompt (`bind-tty-special-chars`), so a key among them — DEL,
+   usually — is recognised by `rl_last_func`, never by a binding.
 6. **Ctrl+C / Ctrl+D / Ctrl+L stay unbound, and so does a bare ESC.**
    Only ESC ESC is bound, in emacs mode
-   ([suggestion.c:2328-2329](../lib/readline/suggestion.c#L2328-L2329)).
+   ([suggestion.c:2360-2361](../lib/readline/suggestion.c#L2360-L2361)).
 7. **Input is never delayed.** Waiting happens only when no input is
    pending, and only after the line has been repainted.
 8. **`in_hook` is cleared on every return path** of the redisplay hook.
@@ -199,12 +202,12 @@ autoconf or bison in a fresh clone.
 sh tests/intellisense/run.sh
 ```
 
-**13 suites, 15 runs (two sanitizer passes), 1,394 assertions**, all must
+**13 suites, 15 runs (two sanitizer passes), 1,404 assertions**, all must
 pass:
 
 | Suite | Count | Covers |
 |---|---|---|
-| `integration_pty.py` | 179 | the live shell over a pseudo-terminal |
+| `integration_pty.py` | 189 | the live shell over a pseudo-terminal |
 | `incremental_test.c` | 155 | change detection, targeting, consistency |
 | `datalayer_test.c` | 149 | model, store, databases, versioning |
 | `efficiency_test.c` | 132 | dedup, lazy resolution, bounded retrieval |
@@ -281,15 +284,15 @@ BASH_INTELLISENSE=0 ./bash -i         # kill switch
 key press
   → readline processes it (insert/delete/move — untouched)
   → readline repaints the edit line   ← the user's character is on screen HERE
-  → rl_redisplay_function = sugg_redisplay_hook()      [suggestion.c:1645]
+  → rl_redisplay_function = sugg_redisplay_hook()      [suggestion.c:1650]
       ├─ bail: recursion, feature off, popup unusable
-      ├─ first redisplay of a line → line_begin()      [suggestion.c:1383]
+      ├─ first redisplay of a line → line_begin()      [suggestion.c:1384]
       │      ask the shell what the line is, settle the previous line
       │      against the history list, revalidate $PATH, reset state
       ├─ bail: not a command line, blocked state, history browsing
       ├─ build a "point:line" signature of the edit state
       ├─ signature unchanged → cheap repaint with current highlight
-      └─ signature changed  → debounce_defer_p()       [suggestion.c:1563]
+      └─ signature changed  → debounce_defer_p()       [suggestion.c:1568]
             ├─ input queued or arriving within the settle window
             │     → return; the request stays outstanding
             └─ settled → compute_items() → sugg_popup_draw()
@@ -300,7 +303,7 @@ key press
 
 | File | Lines (c+h) | Responsibility |
 |---|---|---|
-| `suggestion.c/.h` | 2427+112 | engine and readline glue: redisplay hook, four modes, `cmd_arg_types[]`, named bindings and their fall-through, accept/preview and quoting, debounce, per-line lifecycle |
+| `suggestion.c/.h` | 2459+112 | engine and readline glue: redisplay hook, four modes, `cmd_arg_types[]`, named bindings and their fall-through, accept/preview and quoting, debounce, per-line lifecycle |
 | `descriptions.c/.h` | 3146+95 | 2,256 command descriptions, 90 family patterns, popularity tiers, flag tables for 28 commands, and their name-sorted indexes. Static data only |
 | `popup.c/.h` | 1356+75 | renderer: plain VT100/ECMA-48, one `write(2)` per frame, no terminal queries, layout, scrollbar, escaping of displayed names |
 | `matcher.c/.h` | 577+66 | trie over `$PATH` plus registered builtins/keywords; rebuilt when `$PATH` or one of its directories changes |
@@ -366,9 +369,9 @@ tree.
 four; there is no `SUGG_ARG_FILE_ONLY`.
 
 What a command "expects" is **data, not code**: `cmd_arg_types[]`
-([suggestion.c:710](../lib/readline/suggestion.c#L710)) maps a name to a
+([suggestion.c:711](../lib/readline/suggestion.c#L711)) maps a name to a
 type; `sugg_arg_type()`
-([suggestion.c:739](../lib/readline/suggestion.c#L739)) is the only lookup.
+([suggestion.c:740](../lib/readline/suggestion.c#L740)) is the only lookup.
 It is the only dispatch table — there is no `cmd_flag_types[]` or
 `cmd_sub_types[]`.
 
@@ -378,8 +381,8 @@ It is the only dispatch table — there is no `cmd_flag_types[]` or
 |---|---|---|
 | `SUGG_MAX_ITEMS` | 128 | [suggestion.h:71](../lib/readline/suggestion.h#L71) |
 | `SUGG_POPUP_VISIBLE` | 8 | [suggestion.h:72](../lib/readline/suggestion.h#L72) |
-| `SUGG_DEBOUNCE_DEFAULT_MS` | 50 | [suggestion.c:1518](../lib/readline/suggestion.c#L1518) |
-| `SUGG_DEBOUNCE_MAX_MS` | 1000 | [suggestion.c:1519](../lib/readline/suggestion.c#L1519) |
+| `SUGG_DEBOUNCE_DEFAULT_MS` | 50 | [suggestion.c:1523](../lib/readline/suggestion.c#L1523) |
+| `SUGG_DEBOUNCE_MAX_MS` | 1000 | [suggestion.c:1524](../lib/readline/suggestion.c#L1524) |
 | `SUGG_HIST_SHOW` | 4 | [histmatch.h:25](../lib/readline/histmatch.h#L25) |
 | `SUGG_HIST_MIN_USES` | 3 | [histmatch.h:26](../lib/readline/histmatch.h#L26) |
 | `SUGG_FUZZY_MIN_EXACT` | 5 | [fuzzy.h:32](../lib/readline/fuzzy.h#L32) |
@@ -419,8 +422,8 @@ The parser, command execution and shell semantics are untouched.
 
 | Variable | Read at | Effect |
 |---|---|---|
-| `BASH_INTELLISENSE` | [suggestion.c:2338](../lib/readline/suggestion.c#L2338) | `0`/`no`/`off` disables the popup |
-| `BASH_INTELLISENSE_DEBOUNCE_MS` | [suggestion.c:1528](../lib/readline/suggestion.c#L1528) | settle interval; default 50, 0 off, max 1000 |
+| `BASH_INTELLISENSE` | [suggestion.c:2370](../lib/readline/suggestion.c#L2370) | `0`/`no`/`off` disables the popup |
+| `BASH_INTELLISENSE_DEBOUNCE_MS` | [suggestion.c:1533](../lib/readline/suggestion.c#L1533) | settle interval; default 50, 0 off, max 1000 |
 | `BASH_INTELLISENSE_FUZZY` | [fuzzy.c:285](../lib/readline/fuzzy.c#L285) | `0` disables typo matching |
 | `BASH_INTELLISENSE_THEME` | [popup.c:753](../lib/readline/popup.c#L753) | `box` / `flat`; default flat in UTF-8, box otherwise |
 | `BASH_PKG_ALIASES` | [bashline.c:498](../bashline.c#L498) | `0` suppresses the `pkg` aliases, whatever `BASH_INTELLISENSE` says |
@@ -488,7 +491,7 @@ added.
 * The frame must be a clean rectangle: one width for every row, never wider
   than the terminal. Erase stale rows when the frame moves or shrinks.
 * The popup is erased from `sugg_deprep_hook`
-  ([suggestion.c:1432](../lib/readline/suggestion.c#L1432)), which runs
+  ([suggestion.c:1437](../lib/readline/suggestion.c#L1437)), which runs
   however a line ends.
 
 ---
