@@ -1136,6 +1136,11 @@ array2.o: $(srcdir)/config-top.h
 bashhist.o: $(srcdir)/config-top.h
 shell.o: $(srcdir)/config-top.h
 pkgmgr.o: config.h pathnames.h $(srcdir)/pkgmgr.h
+pkgmgr.o: bashtypes.h ${BASHINCDIR}/posixstat.h bashansi.h ${BASHINCDIR}/ansi_stdlib.h
+pkgmgr.o: shell.h syntax.h bashjmp.h ${BASHINCDIR}/posixjmp.h command.h ${BASHINCDIR}/stdc.h error.h
+pkgmgr.o: general.h xmalloc.h variables.h arrayfunc.h conftypes.h array.h hashlib.h
+pkgmgr.o: quit.h ${BASHINCDIR}/maxpath.h unwind_prot.h dispose_cmd.h
+pkgmgr.o: make_cmd.h subst.h sig.h externs.h
 input.o: $(srcdir)/config-top.h
 y.tab.o: $(srcdir)/config-top.h
 jobs.o: $(srcdir)/config-top.h
@@ -1495,6 +1500,7 @@ bashline.o: trap.h flags.h assoc.h $(BASHINCDIR)/ocache.h
 bashline.o: $(DEFSRC)/common.h $(GLOB_LIBSRC)/glob.h alias.h
 bashline.o: pcomplete.h ${BASHINCDIR}/chartypes.h input.h
 bashline.o: ${BASHINCDIR}/shmbutil.h ${BASHINCDIR}/shmbchar.h
+bashline.o: pkgmgr.h
 bashline.o: ${DEFDIR}/builtext.h
 bashline.o: $(BASHINCDIR)/unlocked-io.h
 bracecomp.o: config.h bashansi.h ${BASHINCDIR}/ansi_stdlib.h

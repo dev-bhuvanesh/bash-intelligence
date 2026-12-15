@@ -20,51 +20,15 @@ along with Bash.  If not, see <http://www.gnu.org/licenses/>.
 
 $PRODUCES pkg.c
 
-$BUILTIN pkg
-$FUNCTION pkg_builtin
-$SHORT_DOC pkg install|update|delete|info|download software name...
-Install, update, remove or describe software by its everyday name.
-
-Detects the distribution and its package manager (apt, dnf, yum,
-pacman, zypper, apk), resolves the name you typed to the package name
-used there, and builds the right command.
-
-    pkg download visual studio code
-    pkg install visual studio code
-    pkg update steam
-    pkg delete google chrome
-    pkg info vlc media player
-
-download uses a curated database of the official installation
-commands (mostly snaps, which behave the same on every distribution)
-and runs them after showing them; names not in that database are
-reported as unrecognized.
-
-If the software is already installed, install reports that and stops
-without downloading anything; use update to upgrade it.
-
-install, update and delete print the command first and run it only
-after you answer y at the confirmation prompt.  The package manager
-then shows what it will change and asks as well.  info is read only
-and needs no confirmation.  Checking whether the software is
-installed runs a read-only query before the prompt.  Every command
-runs exactly as printed, in /bin/sh: your aliases and shell functions
-do not apply to it.
-
-Options:
-  -y	assume yes: skip the prompt, and the package manager's own
-	(for use in your own scripts)
-  -n	dry run: print the command and exit without running anything,
-	not even the checks for whether the software is installed
-
-The interactive aliases install, update, delete and info map to these
-subcommands; disable them by setting BASH_PKG_ALIASES=0 before
-starting the shell.
-
-Exit Status:
-The status of the package manager command, or non-zero on a usage
-error, an unknown package manager, or a declined confirmation.
-$END
+/* This file holds no $BUILTIN stanza on purpose.  pkg is not in the
+   shell's static builtin table: a builtin there exists in every shell,
+   scripts and `bash -c' included, where it shadowed any pkg command on
+   $PATH (FreeBSD's package manager, the Node.js packager) and showed
+   up in `enable -a', `compgen -b' and `help'.  pkg_register_builtin,
+   below, adds it at run time from initialize_readline, in interactive
+   shells only, the way `enable -f' adds a loadable builtin.  Its
+   documentation is therefore written out here rather than generated
+   by mkbuiltins. */
 
 #include <config.h>
 
@@ -80,6 +44,11 @@ $END
 #include "../bashansi.h"
 #include "../bashintl.h"
 #include "../shell.h"
+#include "../builtins.h"
+#include "../findcmd.h"
+#if defined (ALIAS)
+#  include "../alias.h"
+#endif
 #include "../flags.h"
 #include "../trap.h"
 #include "../execute_cmd.h"
@@ -258,7 +227,8 @@ print_download_alt (char *alt)
 }
 
 /* Ask the user to confirm CMD.  Returns non-zero to proceed.  Reads
-   from the terminal, so a non-interactive shell must pass -y. */
+   from the terminal, so with no terminal on standard input (a pipe, a
+   redirection) the user must pass -y. */
 static int
 confirm (const char *cmd)
 {
@@ -269,7 +239,7 @@ confirm (const char *cmd)
 
   if (interactive_shell == 0 || isatty (fileno (stdin)) == 0)
     {
-      builtin_error (_("not an interactive shell: rerun with -y to confirm"));
+      builtin_error (_("no terminal to confirm on: rerun with -y to confirm"));
       return 0;
     }
 
@@ -354,7 +324,7 @@ download_builtin_op (WORD_LIST *args, int assume_yes, int dry_run)
     {
       if (interactive_shell == 0 || isatty (fileno (stdin)) == 0)
 	{
-	  builtin_error (_("not an interactive shell: rerun with -y to confirm"));
+	  builtin_error (_("no terminal to confirm on: rerun with -y to confirm"));
 	  free_cmds (cmds, n);
 	  return (EXECUTION_FAILURE);
 	}
@@ -785,4 +755,122 @@ pkg_builtin (WORD_LIST *list)
   r = run_command (cmd);
   free (cmd);
   return r;
+}
+
+/* ---------------------------------------------------------------- */
+/*		  Run-time registration (interactive only)	    */
+/* ---------------------------------------------------------------- */
+
+/* The text `help pkg' prints, in the layout mkbuiltins gives every
+   builtin's: the first line as is, every later one indented. */
+static char * const pkg_doc[] = {
+#if defined (HELP_BUILTIN)
+N_("Install, update, remove or describe software by its everyday name.\n\
+    \n\
+    Detects the distribution and its package manager (apt, dnf, yum,\n\
+    pacman, zypper, apk), resolves the name you typed to the package name\n\
+    used there, and builds the right command.\n\
+    \n\
+        pkg download visual studio code\n\
+        pkg install visual studio code\n\
+        pkg update steam\n\
+        pkg delete google chrome\n\
+        pkg info vlc media player\n\
+    \n\
+    download uses a curated database of the official installation\n\
+    commands (mostly snaps, which behave the same on every distribution)\n\
+    and runs them after showing them; names not in that database are\n\
+    reported as unrecognized.\n\
+    \n\
+    If the software is already installed, install reports that and stops\n\
+    without downloading anything; use update to upgrade it.\n\
+    \n\
+    install, update and delete print the command first and run it only\n\
+    after you answer y at the confirmation prompt.  The package manager\n\
+    then shows what it will change and asks as well.  info is read only\n\
+    and needs no confirmation.  Checking whether the software is\n\
+    installed runs a read-only query before the prompt.  Every command\n\
+    runs exactly as printed, in /bin/sh: your aliases and shell functions\n\
+    do not apply to it.\n\
+    \n\
+    Options:\n\
+      -y	assume yes: skip the prompt, and the package manager's own\n\
+      -n	dry run: print the command and exit without running anything,\n\
+    	not even the checks for whether the software is installed\n\
+    \n\
+    pkg exists in interactive shells only, from the first prompt on,\n\
+    and only when nothing else is called pkg: a command on $PATH, a\n\
+    function or an alias keeps the name.  Scripts never see it.\n\
+    \n\
+    The interactive aliases install, update, delete and info map to these\n\
+    subcommands; disable them by setting BASH_PKG_ALIASES=0 before\n\
+    starting the shell.\n\
+    \n\
+    Exit Status:\n\
+    The status of the package manager command, or non-zero on a usage\n\
+    error, an unknown package manager, or a declined confirmation."),
+#endif /* HELP_BUILTIN */
+  (char *)NULL
+};
+
+static struct builtin pkg_struct =
+{
+  "pkg",
+  pkg_builtin,
+  BUILTIN_ENABLED | STATIC_BUILTIN,	/* `enable -d' cannot unload it */
+  pkg_doc,
+  N_("pkg install|update|delete|info|download software name..."),
+  (char *)NULL
+};
+
+/* Add pkg to the shell's builtins.  Called by initialize_readline in
+   interactive shells only, so a script or `bash -c' sees exactly the
+   builtins upstream Bash has.  Nothing is added when something already
+   answers to the name - a command on $PATH, a function, an alias or a
+   builtin loaded with `enable -f' - because a builtin would hide a
+   command and an alias or function would hide the builtin.  Returns
+   non-zero when pkg was added, so the caller knows whether the
+   everyday aliases have something to map to.
+
+   The table is replaced the way `enable -f' replaces it: a malloc'd
+   copy with the new entry, re-sorted for find_shell_builtin's binary
+   search, the old copy freed unless it is the static one. */
+int
+pkg_register_builtin (void)
+{
+  struct builtin *nb;
+  char *path;
+
+  if (builtin_address_internal (pkg_struct.name, 1) ||
+      find_function (pkg_struct.name))
+    return 0;
+#if defined (ALIAS)
+  if (find_alias (pkg_struct.name))
+    return 0;
+#endif
+  path = find_user_command (pkg_struct.name);
+  if (path)
+    {
+      free (path);
+      return 0;
+    }
+
+  nb = (struct builtin *)xmalloc ((num_shell_builtins + 2) *
+				  sizeof (struct builtin));
+  FASTCOPY ((char *)shell_builtins, (char *)nb,
+	    num_shell_builtins * sizeof (struct builtin));
+  nb[num_shell_builtins] = pkg_struct;
+  nb[num_shell_builtins + 1].name = (char *)0;
+  nb[num_shell_builtins + 1].function = (sh_builtin_func_t *)0;
+  nb[num_shell_builtins + 1].flags = 0;
+  nb[num_shell_builtins + 1].long_doc = (char * const *)0;
+  nb[num_shell_builtins + 1].short_doc = (const char *)0;
+  nb[num_shell_builtins + 1].handle = (char *)0;
+
+  if (shell_builtins != static_shell_builtins)
+    free (shell_builtins);
+  shell_builtins = nb;
+  num_shell_builtins++;
+  initialize_shell_builtins ();
+  return 1;
 }

@@ -8,21 +8,32 @@ answers the way the test needs.  PATH holds only the stand-ins plus
 links to the few real tools the probes pipe through (grep, sed), so
 the backend detected is apt on any host, whatever its distribution.
 
+pkg exists only in an interactive shell, from its first prompt on, so
+each check types a line at the prompt of one, over a pseudo-terminal:
+the script runs in a subshell with its output in files and no terminal
+on its standard input.  Separate shells check where pkg must not exist:
+`bash -c', and an interactive shell in which a pkg command on PATH or a
+startup file's function already answers to the name.
+
 What is checked is the behaviour around the commands, which the unit
 test of the command builder cannot see: a dry run runs nothing at all,
 the probes neither end a set -e script nor fire its ERR trap (and both
-are back in force afterwards), a non-interactive shell does not act
-without -y, -y reaches the package manager, and what runs is what was
-shown: the caller's aliases and functions do not reach it.
+are back in force afterwards), pkg does not act without -y when there
+is no terminal to ask on, -y reaches the package manager, and what runs
+is what was shown: the caller's aliases and functions do not reach it.
 
 Usage:  python3 pkg_builtin_test.py path/to/bash
 """
 
 import os
+import pty
+import select
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 BASH = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "./bash")
 
@@ -80,6 +91,13 @@ class Sandbox:
             real = shutil.which(tool)
             if real:
                 os.symlink(real, os.path.join(self.bin, tool))
+        ext = os.path.join(self.root, "ext")
+        os.mkdir(ext)
+        with open(os.path.join(ext, "pkg"), "w") as f:
+            f.write('#!/bin/sh\necho external pkg "$@"\n')
+        os.chmod(os.path.join(ext, "pkg"), 0o755)
+        self.ext_path = ext + ":" + self.bin
+        self.shell = None
 
     def reset(self):
         for p in (self.log, self.errlog):
@@ -98,24 +116,117 @@ class Sandbox:
         with open(self.errlog) as f:
             return len(f.read().split())
 
-    def run(self, script):
-        """Run SCRIPT non-interactively, with no terminal on stdin."""
-        self.reset()
-        env = {
-            "PATH": self.bin,
+    def env(self, path=None):
+        return {
+            "PATH": path or self.bin,
             "HOME": self.home,
             "PKG_TEST_LOG": self.log,
             "ERR_LOG": self.errlog,
             "LC_ALL": "C",
+            "TERM": "dumb",
+            "HISTFILE": "/dev/null",
+            "BASH_INTELLISENSE": "0",
         }
+
+    def start(self):
+        self.shell = Interactive(self.env(), cwd=self.home)
+
+    def run(self, script):
+        """Run SCRIPT at the interactive shell's prompt, in a subshell
+        with no terminal on its standard input."""
+        self.reset()
+        return self.shell.run(script, self.root)
+
+    def run_c(self, script, path=None):
+        """Run SCRIPT with `bash -c'."""
+        self.reset()
         p = subprocess.run([BASH, "--norc", "--noprofile", "-c", script],
                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                           stderr=subprocess.PIPE, env=env, timeout=30)
+                           stderr=subprocess.PIPE, env=self.env(path),
+                           cwd=self.home, timeout=30)
         return (p.returncode, p.stdout.decode("utf-8", "replace"),
                 p.stderr.decode("utf-8", "replace"))
 
     def cleanup(self):
+        if getattr(self, "shell", None):
+            self.shell.close()
         shutil.rmtree(self.root, ignore_errors=True)
+
+
+class Interactive:
+    """An interactive shell on a pseudo-terminal, driven one line at a
+    time.  run() types a line that sources the script in a subshell,
+    with its output and status in files, and waits for the status."""
+
+    def __init__(self, env, cwd, rcfile=None):
+        args = [BASH, "--noprofile"]
+        args += ["--rcfile", rcfile] if rcfile else ["--norc"]
+        args.append("-i")
+        self.pid, self.fd = pty.fork()
+        if self.pid == 0:
+            try:
+                os.chdir(cwd)
+                os.execve(BASH, args, env)
+            finally:
+                os._exit(127)
+        self.seq = 0
+
+    def drain(self, wait=0.0):
+        end = time.time() + wait
+        while True:
+            left = max(0.0, end - time.time())
+            r, _, _ = select.select([self.fd], [], [], left)
+            if not r:
+                if time.time() >= end:
+                    return
+                continue
+            try:
+                if not os.read(self.fd, 65536):
+                    return
+            except OSError:
+                return
+
+    def run(self, script, workdir, timeout=30):
+        self.seq += 1
+        base = os.path.join(workdir, "run%d" % self.seq)
+        with open(base + ".sh", "w") as f:
+            f.write(script + "\n")
+        line = ("( . '%s.sh' ) >'%s.out' 2>'%s.err' </dev/null; "
+                "echo $? >'%s.rc'\n" % (base, base, base, base))
+        os.write(self.fd, line.encode())
+        end = time.time() + timeout
+        status = None
+        while time.time() < end:
+            self.drain(0.02)
+            try:
+                with open(base + ".rc") as f:
+                    text = f.read()
+            except OSError:
+                continue
+            if text.endswith("\n"):
+                status = int(text)
+                break
+        if status is None:
+            return (-1, "", "timed out waiting for the prompt")
+        out = open(base + ".out", encoding="utf-8", errors="replace").read()
+        err = open(base + ".err", encoding="utf-8", errors="replace").read()
+        return (status, out, err)
+
+    def close(self):
+        try:
+            os.write(self.fd, b"exit\n")
+        except OSError:
+            pass
+        end = time.time() + 5
+        while time.time() < end:
+            self.drain(0.05)
+            pid, _ = os.waitpid(self.pid, os.WNOHANG)
+            if pid:
+                break
+        else:
+            os.kill(self.pid, signal.SIGKILL)
+            os.waitpid(self.pid, 0)
+        os.close(self.fd)
 
 
 def test_dry_run_runs_nothing(sb):
@@ -173,14 +284,15 @@ def test_probes_and_errexit(sb):
           sb.err_trap_hits() == 1, "hits=%d" % sb.err_trap_hits())
 
 
-def test_non_interactive_needs_yes(sb):
+def test_no_terminal_needs_yes(sb):
     rc, out, err = sb.run("pkg install vlc")
     calls = sb.calls()
-    check("no -y: a script cannot be prompted, so nothing is installed",
+    check("no -y: with no terminal to ask on, nothing is installed",
           rc != 0 and not any(c.startswith("apt-get") for c in calls),
           "rc=%d calls=%r" % (rc, calls))
-    check("no -y: the refusal says how to proceed",
-          "rerun with -y" in err, err)
+    check("no -y: the refusal says why, and how to proceed",
+          "no terminal to confirm on" in err and "rerun with -y" in err,
+          err)
 
     rc, out, err = sb.run("pkg download vlc")
     calls = sb.calls()
@@ -268,6 +380,78 @@ def test_runs_what_it_shows(sb):
           "rc=%d calls=%r\nstderr=%s" % (rc, calls, err))
 
 
+def test_exists_only_at_the_prompt(sb):
+    # A builtin in the static table existed in every shell: it shadowed
+    # a pkg command on PATH in scripts and was listed by enable, compgen
+    # and help there.  Scripts now see upstream's builtins exactly.
+    rc, out, err = sb.run_c("type -t pkg; echo \"[$?]\"")
+    check("bash -c: there is no pkg", out == "[1]\n",
+          "stdout=%r stderr=%r" % (out, err))
+    rc, out, err = sb.run_c(
+        "enable -a | grep -cw pkg; compgen -b | grep -cx pkg; "
+        "help pkg >/dev/null 2>&1; echo \"help $?\"")
+    check("bash -c: enable, compgen and help do not know it",
+          out == "0\n0\nhelp 1\n", "stdout=%r stderr=%r" % (out, err))
+
+    rc, out, err = sb.run_c("pkg install vlc", path=sb.ext_path)
+    check("bash -c: a pkg command on PATH is the one that runs",
+          rc == 0 and out == "external pkg install vlc\n",
+          "rc=%d stdout=%r stderr=%r" % (rc, out, err))
+
+    rc, out, err = sb.run("type -t pkg; help pkg")
+    check("prompt: pkg is a builtin, with help",
+          out.startswith("builtin\npkg: pkg install|update|delete"),
+          "stdout=%r stderr=%r" % (out, err))
+    rc, out, err = sb.run("alias")
+    check("prompt: its everyday aliases are defined",
+          "alias info='pkg info'" in out, "stdout=%r" % out)
+
+
+def test_steps_aside(sb):
+    # Something already answering to pkg keeps the name; the aliases
+    # then have nothing to map to and are not defined either.
+    shell = Interactive(sb.env(sb.ext_path), cwd=sb.home)
+    try:
+        rc, out, err = shell.run("type -t pkg; alias; pkg info vlc",
+                                 sb.root)
+    finally:
+        shell.close()
+    check("prompt: a pkg command on PATH keeps the name, and no alias "
+          "is defined", out == "file\nexternal pkg info vlc\n",
+          "stdout=%r stderr=%r" % (out, err))
+
+    # A startup file runs before the first prompt; a `bind' in it brings
+    # readline up early, and pkg still waits for the prompt.
+    rcfile = os.path.join(sb.root, "rc")
+    with open(rcfile, "w") as f:
+        f.write("bind 'set bell-style none'\n"
+                "pkg () { echo 'function pkg'; }\n"
+                "info () { echo 'function info'; }\n")
+    shell = Interactive(sb.env(), cwd=sb.home, rcfile=rcfile)
+    try:
+        rc, out, err = shell.run(
+            "pkg; info; unset -f pkg; type -t pkg; echo \"[$?]\"; alias",
+            sb.root)
+    finally:
+        shell.close()
+    check("prompt: a startup file's function keeps the name, even after "
+          "a bind", out == "function pkg\nfunction info\n[1]\n",
+          "stdout=%r stderr=%r" % (out, err))
+
+    rcfile = os.path.join(sb.root, "rc2")
+    with open(rcfile, "w") as f:
+        f.write("bind 'set bell-style none'\n"
+                "PATH=%s\n" % sb.ext_path)
+    shell = Interactive(sb.env(), cwd=sb.home, rcfile=rcfile)
+    try:
+        rc, out, err = shell.run("type -t pkg", sb.root)
+    finally:
+        shell.close()
+    check("prompt: a pkg command a startup file puts on PATH after a bind "
+          "keeps the name", out == "file\n",
+          "stdout=%r stderr=%r" % (out, err))
+
+
 def main():
     if not os.access(BASH, os.X_OK):
         print("no shell at %s: build it first" % BASH)
@@ -276,9 +460,12 @@ def main():
     base = os.environ.get("INTELLISENSE_TEST_TMP") or None
     sb = Sandbox(base)
     try:
+        sb.start()
+        test_exists_only_at_the_prompt(sb)
+        test_steps_aside(sb)
         test_dry_run_runs_nothing(sb)
         test_probes_and_errexit(sb)
-        test_non_interactive_needs_yes(sb)
+        test_no_terminal_needs_yes(sb)
         test_yes_reaches_package_manager(sb)
         test_runs_what_it_shows(sb)
     finally:

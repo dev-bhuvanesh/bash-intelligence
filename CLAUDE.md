@@ -29,12 +29,14 @@ They change none of the five files the graft touches.
 2. **`pkg` builtin** — a cross-distro software-management assistant
    (`pkg install|update|delete|info|download <name>`) that detects the
    system package manager and resolves everyday names ("google chrome")
-   to real package names.
+   to real package names. It exists at the interactive prompt only, and
+   only when nothing else answers to the name `pkg`.
 
 The overriding design constraint: **non-interactive Bash must stay
 byte-for-byte compatible with upstream.** Both features are inert in
 scripts, pipes and `bash -c` — the engine does not even start in a shell
-that is not interactive — and both self-disable cleanly.
+that is not interactive, and `pkg` is not a builtin there at all — and
+both self-disable cleanly.
 
 Only **five** upstream tracked files differ from vanilla: four build and
 shell files, plus `MANIFEST`, which lists the new files. Everything else
@@ -103,10 +105,14 @@ Deliberately tiny:
   installs `bash_sugg_context()` — the hook through which the shell tells
   the engine, per line, whether readline is reading a command line, a
   continuation, a here-document body or a `read -e` reply — calls
-  `sugg_initialize()`, registers the *enabled* builtins and the reserved
-  words with the matcher, and defines the `pkg` aliases for names that
-  nothing else answers to. The parser, command execution and shell
-  semantics are untouched.
+  `sugg_initialize()`, and registers the *enabled* builtins and the
+  reserved words with the matcher. At the first prompt — deferred
+  through `rl_startup_hook` when a startup file's `bind` brought
+  readline up early — `bash_pkg_setup()` adds the `pkg` builtin
+  (`pkg_register_builtin()`, in `pkg.def`) if nothing else answers to
+  the name, and then the `pkg` aliases for names that nothing else
+  answers to. The parser, command execution and shell semantics are
+  untouched.
 * Three `Makefile.in` files add the new object files and their
   dependencies; `MANIFEST` lists the new files so `support/mkclone`
   copies them.
@@ -122,7 +128,7 @@ Everything else lives in new files under `lib/readline/`, plus
 
 | File | What was added |
 |---|---|
-| `bashline.c` | `#include <readline/suggestion.h>`; `bash_sugg_context()`, `bash_define_pkg_aliases()`, and a guarded block in `initialize_readline()` |
+| `bashline.c` | `#include <readline/suggestion.h>` and `"pkgmgr.h"`; `bash_sugg_context()`, `bash_define_pkg_aliases()`, `bash_pkg_setup()`, `bash_pkg_startup()`, and a guarded block in `initialize_readline()` |
 | `lib/readline/Makefile.in` | New sources/headers/objects (`SUGGOBJ`) and their dependency rules |
 | `Makefile.in` | `pkgmgr.c`/`pkgmgr.o`; readline source/object lists (`READLINE_SOURCE` is what triggers the readline sub-make) |
 | `builtins/Makefile.in` | `pkg.def` wiring and the `pkg.o` dependency rules |
@@ -187,7 +193,7 @@ suites.
 | File | Responsibility |
 |---|---|
 | `pkgmgr.c/.h` | All backend logic: package-manager detection, name resolution, command builders, third-party repo recipes, snap "download database". **Executes nothing** — every function returns a string. |
-| `builtins/pkg.def` | The builtin wrapper: argument parsing (`-y`, `-n`), printing the resolved command, the confirmation prompt, and dispatch. The **only** place a command is run: each runs as `/bin/sh -c CMD` in its own process, handed to the executor already split and unexpanded with function lookup off, as the `command` builtin does, so the caller's aliases and functions never apply. A dry run (`-n`) runs nothing at all, probes included; probes run with `errexit` and the `ERR` trap suspended, as the condition of an `if` would. |
+| `builtins/pkg.def` | The builtin wrapper. It has no `$BUILTIN` stanza, so `pkg` is not in the static builtin table: `pkg_register_builtin()` adds it at the first interactive prompt, the way `enable -f` adds a loadable builtin, and only when no command on `$PATH`, function, alias or builtin is called `pkg`. Argument parsing (`-y`, `-n`), printing the resolved command, the confirmation prompt, and dispatch. The **only** place a command is run: each runs as `/bin/sh -c CMD` in its own process, handed to the executor already split and unexpanded with function lookup off, as the `command` builtin does, so the caller's aliases and functions never apply. A dry run (`-n`) runs nothing at all, probes included; probes run with `errexit` and the `ERR` trap suspended, as the condition of an `if` would. |
 
 ### Documentation, tests and CI
 
@@ -273,9 +279,12 @@ suites.
   confirmation gate. `-n` is a true dry run; `-y` answers both `pkg`'s
   prompt and the package manager's. Every command runs exactly as
   printed, in `/bin/sh`: the user's aliases and functions do not apply.
-  The aliases (`install`, `info`, …)
-  are defined only in interactive shells and only for names nothing
-  else claims.
+  `pkg` exists at the interactive prompt only, and only when nothing
+  else is called `pkg` — a command on `$PATH` (FreeBSD's package tool,
+  Node's packager), a function or an alias keeps the name; scripts and
+  `bash -c` never see it, nor do `enable -a`, `compgen -b` or `help`
+  there. The aliases (`install`, `info`, …) are defined only when `pkg`
+  was, and only for names nothing else claims.
 * **External `ls`** — directory listing remains the system GNU Coreutils
   command selected through PATH; IntelliSense only suggests it and its
   curated flags.
@@ -419,7 +428,8 @@ cd tests && sh arith.tests       # one area
 ./bash --norc -i                 # never chsh, never touch /bin/bash
 ./bash -c 'echo $((6*7))'        # non-interactive must be unaffected
 BASH_INTELLISENSE=0 ./bash -i    # kill switch
-./bash -ic 'type pkg; type -a ls' # pkg is builtin; ls remains external
+./bash -c 'type -t pkg; type -a ls' # no pkg in a script; ls is external
+./bash --norc -i, then: type pkg   # pkg is a builtin at the prompt
 ```
 
 ### Writing tests for this project

@@ -95,8 +95,10 @@ the change achieves. Check every one before declaring work done.
 1. **Non-interactive Bash stays byte-for-byte upstream.**
    `./bash -c 'echo $((6*7))'` → `42`, nothing else on stdout or stderr.
    The engine starts only in an interactive shell
-   ([bashline.c:728-732](../bashline.c#L728-L732)), so `bind` and `read -e`
-   in a script see exactly what upstream shows them.
+   ([bashline.c:765-769](../bashline.c#L765-L769)), so `bind` and `read -e`
+   in a script see exactly what upstream shows them; and `pkg` is added to
+   the builtin table only at an interactive prompt, so a script's
+   `enable -a`, `compgen -b`, `help` and command lookup are upstream's.
 2. **No subprocess during redraw.** Ever. This caused a long-lived
    terminal-corruption bug; the curated tables in `descriptions.c` exist
    precisely so the redraw path needs no external process. The `whatis`
@@ -256,7 +258,8 @@ feature rather than by expecting zero diffs.
 ./bash --norc -i                      # never chsh, never touch /bin/bash
 ./bash -c 'echo $((6*7))'             # must be 42 and nothing else
 BASH_INTELLISENSE=0 ./bash -i         # kill switch
-./bash -ic 'type pkg; type -a ls'     # pkg is builtin; ls remains external
+./bash -c 'type -t pkg; type -a ls'   # no pkg in a script; ls is external
+./bash --norc -i, then: type pkg      # pkg is a builtin at the prompt
 ```
 
 ### Writing tests here
@@ -412,7 +415,7 @@ fails if any other does:
 
 | File | What was added |
 |---|---|
-| [bashline.c](../bashline.c) | `bash_sugg_context()` ([:456](../bashline.c#L456)), `bash_define_pkg_aliases()` ([:482](../bashline.c#L482)); in `initialize_readline()`, for interactive shells only: `sugg_register_functions()` ([:595](../bashline.c#L595)), the context hook and `sugg_initialize()` ([:730-731](../bashline.c#L730-L731)), matcher seeding with enabled builtins and reserved words, and the aliases ([:753](../bashline.c#L753)). **The only touch point in the shell core.** |
+| [bashline.c](../bashline.c) | `bash_sugg_context()` ([:457](../bashline.c#L457)), `bash_define_pkg_aliases()` ([:483](../bashline.c#L483)), `bash_pkg_setup()` ([:525](../bashline.c#L525)) and its deferral hook `bash_pkg_startup()` ([:541](../bashline.c#L541)); in `initialize_readline()`, for interactive shells only: `sugg_register_functions()` ([:632](../bashline.c#L632)), the context hook and `sugg_initialize()` ([:767-768](../bashline.c#L767-L768)), matcher seeding with enabled builtins and reserved words, and `pkg` with its aliases at the first prompt ([:797](../bashline.c#L797)). **The only touch point in the shell core.** |
 | [lib/readline/Makefile.in](../lib/readline/Makefile.in) | `SUGGOBJ` ([:117](../lib/readline/Makefile.in#L117)) — 22 objects — sources, headers and dependency rules |
 | [Makefile.in](../Makefile.in) | `pkgmgr.c`/`.o`, readline source/object lists |
 | [builtins/Makefile.in](../builtins/Makefile.in) | `pkg.def` wiring and `pkg.o` dependency rules |
@@ -428,7 +431,7 @@ The parser, command execution and shell semantics are untouched.
 | `BASH_INTELLISENSE_DEBOUNCE_MS` | [suggestion.c:1533](../lib/readline/suggestion.c#L1533) | settle interval; default 50, 0 off, max 1000 |
 | `BASH_INTELLISENSE_FUZZY` | [fuzzy.c:285](../lib/readline/fuzzy.c#L285) | `0` disables typo matching |
 | `BASH_INTELLISENSE_THEME` | [popup.c:753](../lib/readline/popup.c#L753) | `box` / `flat`; default flat in UTF-8, box otherwise |
-| `BASH_PKG_ALIASES` | [bashline.c:498](../bashline.c#L498) | `0` suppresses the `pkg` aliases, whatever `BASH_INTELLISENSE` says |
+| `BASH_PKG_ALIASES` | [bashline.c:499](../bashline.c#L499) | `0` suppresses the `pkg` aliases, whatever `BASH_INTELLISENSE` says |
 
 Read through `sh_get_env_value()` in readline files, `get_string_value()` in
 shell files.
@@ -438,7 +441,7 @@ shell files.
 | File | Responsibility |
 |---|---|
 | [pkgmgr.c](../pkgmgr.c) (1281 lines) | backend: manager detection, name resolution, command builders, vendor recipes. **Executes nothing** — every function returns a string |
-| [builtins/pkg.def](../builtins/pkg.def) (788 lines) | the builtin: argument parsing (`-y`, `-n`), the confirmation gate, dispatch. The **only** place a command runs: `run_command()` ([:132](../builtins/pkg.def#L132)) hands the executor `/bin/sh -c CMD` already split and unexpanded, with function lookup off, so the caller's aliases and functions never apply. `-n` runs nothing, probes included; probes suspend `errexit` and the `ERR` trap |
+| [builtins/pkg.def](../builtins/pkg.def) | the builtin. No `$BUILTIN` stanza: `pkg_register_builtin()` adds it to the builtin table at the first interactive prompt, and only when nothing on `$PATH`, no function, alias or builtin is called `pkg`, so scripts see upstream's builtins exactly. Argument parsing (`-y`, `-n`), the confirmation gate, dispatch. The **only** place a command runs: `run_command()` ([:132](../builtins/pkg.def#L132)) hands the executor `/bin/sh -c CMD` already split and unexpanded, with function lookup off, so the caller's aliases and functions never apply. `-n` runs nothing, probes included; probes suspend `errexit` and the `ERR` trap |
 | external `ls` | system GNU Coreutils command selected through `PATH`; IntelliSense only suggests it and its curated flags |
 
 Backends: `PKG_APT`, `PKG_DNF`, `PKG_YUM`, `PKG_PACMAN`, `PKG_ZYPPER`,
@@ -553,7 +556,8 @@ Recorded so nobody rediscovers them.
       a build without the change.
 - [ ] `./bash -c 'echo $((6*7))'` → `42`, nothing else.
 - [ ] `BASH_INTELLISENSE=0 ./bash -i` still works.
-- [ ] `./bash -ic 'type pkg; type -a ls'` → `pkg` is a builtin and `ls` is external.
+- [ ] `./bash -c 'type -t pkg; type -a ls'` → no `pkg`, and `ls` is external;
+      at a `./bash --norc -i` prompt, `type pkg` → a builtin.
 - [ ] All [invariants](#2-hard-invariants) hold.
 - [ ] Anything on the keystroke path is **measured** before and after.
 - [ ] No debugging instrumentation left; rebuilt clean after removing it.

@@ -1267,6 +1267,12 @@ def main():
     if shutil.which("install", path=SYS_PATH):
         check("aliases: an existing command is never shadowed",
               b"file" in out_lines(out), out)
+    # pkg is added at the first prompt, after the matcher learnt the
+    # static builtins, and must be learnt with it.
+    type_until_popup(t, b"pk")
+    names = [r.split()[0] for r in popup_text(t).split("\n") if r.split()]
+    check("pkg: suggested at the prompt, where it exists",
+          "pkg" in names, t)
     t.close()
     t = new_shell(env={"HISTFILE": "", "BASH_PKG_ALIASES": "0"})
     t.buf = b""

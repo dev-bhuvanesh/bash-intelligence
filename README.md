@@ -6,8 +6,9 @@ two additions for interactive use:
 1. **IntelliSense**, a VS Code-style suggestion popup that appears *while you
    type*, with no TAB press. It suggests commands, directories, files, flags
    and frequently used command lines.
-2. **`pkg`**, a builtin that installs, updates and removes software on any
-   major Linux distribution using everyday names such as `pkg install google chrome`.
+2. **`pkg`**, a builtin at the interactive prompt that installs, updates and
+   removes software on any major Linux distribution using everyday names such
+   as `pkg install google chrome`.
 
 Both features are written in C inside the Bash and readline source tree.
 There are no plugins, scripts, curses dependency or helper processes.
@@ -85,7 +86,8 @@ pkg download visual studio code
   steps for vendors' own repositories and snaps.
 - Prints the exact command first and runs it only after you answer `y`;
   the package manager then shows its own transaction and asks as well.
-  `info` is read only. A script that cannot be asked must pass `-y`.
+  `info` is read only. With no terminal to ask on, such as input from a
+  file or a pipe, it runs nothing unless given `-y`.
 - `-y` answers yes in advance: it skips the prompt and passes the package
   manager's own assume-yes option (`-y`, or `--noconfirm` for pacman).
 - `-n` is a dry run: it prints the command and runs nothing, not even the
@@ -94,8 +96,13 @@ pkg download visual studio code
   shell functions never change what runs.
 - The checks for whether something is installed never stop a `set -e`
   script or fire its `ERR` trap.
+- `pkg` exists at the interactive prompt only, and only when nothing else
+  is called `pkg`: a `pkg` command on your `PATH` (FreeBSD's package tool,
+  Node's packager), a function or an alias keeps the name. Scripts and
+  `bash -c` never see it.
 - Interactive shells also get the aliases `install`, `update`, `delete`,
-  `info` and `download`. Set `BASH_PKG_ALIASES=0` to turn them off.
+  `info` and `download`, for names nothing else uses. Set
+  `BASH_PKG_ALIASES=0` to turn them off.
 
 ---
 
@@ -169,7 +176,7 @@ Quick checks:
 
 ```sh
 ./bash -c 'echo $((6*7))'           # prints 42 and nothing else
-./bash -ic 'type pkg; type -a ls'   # pkg is a builtin; ls is still the system command
+./bash -c 'type -t pkg; type -a ls' # no pkg in a script; ls is still the system command
 BASH_INTELLISENSE=0 ./bash --norc -i
 ```
 
@@ -208,8 +215,8 @@ key press
 
 All new code lives in separate files. The only change to the shell core is
 in `bashline.c` (`initialize_readline()`): in interactive shells it starts
-the engine, tells it what each line being read is, and defines the `pkg`
-aliases. The other changes add build rules to three `Makefile.in` files and
+the engine, tells it what each line being read is, and at the first prompt
+adds the `pkg` builtin and its aliases. The other changes add build rules to three `Makefile.in` files and
 list the new files in `MANIFEST`.
 
 | Module (`lib/readline/`) | Role |

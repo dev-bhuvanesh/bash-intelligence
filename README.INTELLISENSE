@@ -279,12 +279,14 @@ Integration points (small, guarded):
                         reply, here-document, continuation), calls
                         sugg_initialize(), registers the enabled
                         builtins and the reserved words with the
-                        matcher, and predefines the pkg aliases for
-                        names nothing else answers to.  This is the
-                        only touch point in the shell core.
+                        matcher.  At the first prompt it adds the pkg
+                        builtin, when nothing else is called pkg, and
+                        then its aliases, for names nothing else
+                        answers to.  This is the only touch point in
+                        the shell core.
   lib/readline/Makefile.in, Makefile.in, builtins/Makefile.in
                         build the new objects into libreadline and the
-                        pkg builtin into the shell.
+                        pkg builtin's object into the shell.
   MANIFEST              lists the new files, so support/mkclone copies
                         them.
 

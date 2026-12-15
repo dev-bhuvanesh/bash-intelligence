@@ -139,4 +139,11 @@ extern int pkg_tool_present (const char *tool);
    it and escaping any embedded single quotes.  Result is malloc'd. */
 extern char *pkg_shell_quote (const char *s);
 
+/* Defined with the builtin in builtins/pkg.def, not here: this file
+   builds strings and runs nothing.  Adds pkg to the shell's builtins;
+   initialize_readline calls it in interactive shells only.  Non-zero
+   when pkg was added, zero when something else already answers to the
+   name. */
+extern int pkg_register_builtin (void);
+
 #endif /* _PKGMGR_H_ */

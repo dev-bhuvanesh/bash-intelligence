@@ -57,6 +57,7 @@
 #include "trap.h"
 #include "flags.h"
 #include "timer.h"
+#include "pkgmgr.h"		/* pkg_register_builtin */
 
 #if defined (HAVE_MBSTR_H) && defined (HAVE_MBSCHR)
 #  include <mbstr.h>		/* mbschr */
@@ -515,6 +516,42 @@ bash_define_pkg_aliases (void)
 }
 #endif
 
+/* The software assistant: the pkg builtin and its everyday aliases, at
+   the prompt only.  pkg is not in the static builtin table, so a script
+   or `bash -c' never has it; it is added here, and only when nothing
+   else answers to the name.  The aliases map to it, so they are defined
+   only when it was. */
+static void
+bash_pkg_setup (void)
+{
+  if (pkg_register_builtin () == 0)
+    return;
+  if (sugg_enabled_p ())
+    sugg_add_command ("pkg");
+#if defined (ALIAS)
+  bash_define_pkg_aliases ();
+#endif
+}
+
+static rl_hook_func_t *pkg_next_startup_hook = (rl_hook_func_t *)NULL;
+
+/* rl_startup_hook while bash_pkg_setup waits for the prompt.  A
+   `read -e' still inside a startup file leaves it waiting. */
+static int
+bash_pkg_startup (void)
+{
+  rl_hook_func_t *next;
+
+  next = pkg_next_startup_hook;
+  if (interactive)
+    {
+      rl_startup_hook = next;
+      pkg_next_startup_hook = (rl_hook_func_t *)NULL;
+      bash_pkg_setup ();
+    }
+  return (next ? (*next) () : 0);
+}
+
 /* Called once from parse.y if we are going to use readline. */
 void
 initialize_readline (void)
@@ -748,10 +785,22 @@ initialize_readline (void)
 	sugg_add_command (rwords[i]);
     }
 
-#if defined (ALIAS)
+  /* The software assistant arrives with the first prompt.  A `bind' or
+     `read -e' in a startup file brings readline up early, while the
+     file is still running with `interactive' off; settling pkg then
+     would let a builtin hide a pkg command the rest of the file puts
+     on $PATH, and an alias hide a function it defines, so the work
+     waits for readline's first line read at the prompt. */
   if (interactive_shell)
-    bash_define_pkg_aliases ();
-#endif
+    {
+      if (interactive)
+	bash_pkg_setup ();
+      else
+	{
+	  pkg_next_startup_hook = rl_startup_hook;
+	  rl_startup_hook = bash_pkg_startup;
+	}
+    }
 
   bash_readline_initialized = 1;
 }
