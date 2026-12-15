@@ -78,10 +78,22 @@ sugg_item_t;
    BASH_INTELLISENSE environment variable. */
 extern void sugg_initialize (void);
 
-/* Feed an extra command name into the command matcher (used by Bash to
-   register shell builtins and reserved words so they are suggested in
-   addition to $PATH executables). */
+/* Feed an extra command name into the command matcher for the rest of
+   the session, in addition to $PATH executables.  Names that come and
+   go - builtins enabled and disabled, aliases, functions - belong to
+   the names hook below instead. */
 extern void sugg_add_command (const char *name);
+
+/* The names a command can be besides a program on $PATH, as they stand
+   at this prompt: builtins, reserved words, aliases, functions.  The
+   engine asks once at the start of every command line, so a function
+   defined at one prompt is offered at the next, and one unset, or a
+   builtin disabled, is not.  The hook calls ADD once per name, in the
+   same order each time for the same names. */
+typedef void sugg_name_add_func_t (const char *name);
+typedef void sugg_names_func_t (sugg_name_add_func_t *add);
+
+extern void sugg_set_names_hook (sugg_names_func_t *);
 
 /* What the application is reading a line for.  Readline cannot tell a
    command line from a `read -e' reply or a here-document body; the

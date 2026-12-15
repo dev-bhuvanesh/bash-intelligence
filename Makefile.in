@@ -1030,6 +1030,7 @@ LIB_SUBDIRS = ${RL_LIBDIR}  ${HIST_LIBDIR} ${TERM_LIBDIR} ${GLOB_LIBDIR} \
 basic-clean:
 	$(RM) $(OBJECTS) $(Program) bashbug
 	$(RM) .build .made version.h 
+	$(RM) suggengine.h
 
 clean:	basic-clean
 	( cd $(DOCDIR) && $(MAKE) $(BASH_MAKEFLAGS) $@ )
@@ -1501,7 +1502,19 @@ bashline.o: trap.h flags.h assoc.h $(BASHINCDIR)/ocache.h
 bashline.o: $(DEFSRC)/common.h $(GLOB_LIBSRC)/glob.h alias.h
 bashline.o: pcomplete.h ${BASHINCDIR}/chartypes.h input.h
 bashline.o: ${BASHINCDIR}/shmbutil.h ${BASHINCDIR}/shmbchar.h
-bashline.o: pkgmgr.h
+bashline.o: pkgmgr.h suggengine.h
+
+# Bash IntelliSense lives in the bundled readline.  Built against an
+# installed one (configure --with-installed-readline), READLINE_DEP is
+# empty and bashline.c is compiled without the engine's glue, so the
+# shell still links; pkg is a shell builtin and stays.  A generated
+# header, because make has no portable conditional.
+suggengine.h: Makefile
+	@if test -n "$(READLINE_DEP)"; then \
+		echo '#define HAVE_SUGG_ENGINE 1'; \
+	else \
+		echo '/* An installed readline: no IntelliSense. */'; \
+	fi > $@
 bashline.o: ${DEFDIR}/builtext.h
 bashline.o: $(BASHINCDIR)/unlocked-io.h
 bracecomp.o: config.h bashansi.h ${BASHINCDIR}/ansi_stdlib.h

@@ -21,9 +21,22 @@
 #ifndef _SUGG_MATCHER_H_
 #define _SUGG_MATCHER_H_
 
-/* Register an additional command name (builtin, keyword, alias).  These
-   survive $PATH-triggered trie rebuilds. */
+/* Register an additional command name for the rest of the session.
+   These survive $PATH-triggered trie rebuilds. */
 extern void sugg_matcher_add (const char *name);
+
+/* The shell's own names - enabled builtins, reserved words, aliases,
+   functions - replaced as a set: sugg_matcher_shell_begin, then
+   sugg_matcher_shell_add once per name, then sugg_matcher_shell_end,
+   which applies the set when it differs from the last one and returns
+   non-zero then.  Meant for the start of every command line, so a
+   function defined at one prompt is offered at the next and an unset
+   one no longer is.  A set that has not changed costs one comparison;
+   one that has patches the trie in place, without a rescan of $PATH.
+   A name that is also a program on $PATH stays when the set drops it. */
+extern void sugg_matcher_shell_begin (void);
+extern void sugg_matcher_shell_add (const char *name);
+extern int sugg_matcher_shell_end (void);
 
 /* Collect up to MAX command names starting with PREFIX into OUT.  The
    returned strings are malloc'd; the caller owns and frees them.  The

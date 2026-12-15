@@ -126,6 +126,7 @@ static int in_hook = 0;
    terminal-teardown wrapper below), which happens on every exit path:
    accept-line, EOF, Ctrl-C and the rest. */
 static sugg_context_func_t *context_hook = 0;
+static sugg_names_func_t *names_hook = 0;
 static int line_ctx = SUGG_CTX_ACTIVE;
 static int line_pending_begin = 1;
 static rl_voidfunc_t *orig_deprep = 0;
@@ -667,10 +668,21 @@ line_begin (void)
   line_ctx = ctx;
 
   /* Once per line, never per keystroke: a program the last command
-     installed or removed is offered, or no longer offered, from here on.
-     One stat per $PATH directory. */
+     installed or removed is offered, or no longer offered, from here on
+     (one stat per $PATH directory), and so is a function, alias or
+     builtin the last command defined, unset or disabled.  The shell's
+     names used to be registered once, at startup: a function defined
+     at the prompt was never offered, and a disabled builtin always was. */
   if (ctx & SUGG_CTX_ACTIVE)
-    sugg_matcher_revalidate ();
+    {
+      sugg_matcher_revalidate ();
+      if (names_hook)
+	{
+	  sugg_matcher_shell_begin ();
+	  (*names_hook) (sugg_matcher_shell_add);
+	  (void) sugg_matcher_shell_end ();
+	}
+    }
 
   sugg_popup_forget ();
   line_reset ();
@@ -1643,6 +1655,13 @@ sugg_set_context_hook (sugg_context_func_t *fn)
   context_hook = fn;
 }
 
+/* Public: tell the engine where the shell's own names come from. */
+void
+sugg_set_names_hook (sugg_names_func_t *fn)
+{
+  names_hook = fn;
+}
+
 /* Public: non-zero when the engine is active for this session. */
 int
 sugg_enabled_p (void)
@@ -1650,7 +1669,7 @@ sugg_enabled_p (void)
   return sugg_session_enabled;
 }
 
-/* Public: register an extra command name (builtins, keywords). */
+/* Public: register an extra command name for the session. */
 void
 sugg_add_command (const char *name)
 {

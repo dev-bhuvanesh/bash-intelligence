@@ -198,6 +198,21 @@ sources look newer. CI therefore touches the sources, then the shipped
 generated files, before configuring. Do the same if make starts running
 autoconf or bison in a fresh clone.
 
+### 3.5 An installed readline has no engine
+
+The engine reads readline internals declared in `rlprivate.h`
+(`_rl_vis_botlin`, `_rl_last_c_pos`, `_rl_input_queued`, … — root
+`CLAUDE.md` lists them), so it exists only in the bundled readline.
+`Makefile.in` writes `suggengine.h`, defining `HAVE_SUGG_ENGINE` only
+when `READLINE_DEP` is non-empty, and `bashline.c` compiles every
+engine call under it: `./configure --with-installed-readline` builds a
+shell with `pkg` and no popup. Checked on 2026-12-15 in a copy of the
+tree against the system readline 8.2: `bashline.o` references no
+`sugg_` symbol. That link still fails, on four readline-8.3 functions
+upstream Bash 5.3 itself calls (`rl_completion_rewrite_hook`,
+`rl_full_quoting_desired`, `rl_macro_display_hook`,
+`rl_print_keybinding`); with readline 8.3 installed it would link.
+
 ---
 
 ## 4. Verify
@@ -314,7 +329,7 @@ key press
 | `descriptions.c/.h` | 3146+95 | 2,256 command descriptions, 90 family patterns, popularity tiers, flag tables for 28 commands, their name-sorted indexes, and `cmd_arg_types[]`. Static data only |
 | `suggprov.c/.h` | 663+78 | the providers: `sugg_compute()` from a line and a cursor to a `sugg_list_t` — the four modes, the command, directory, file and flag providers, the shell-word reading of the argument; no readline state, unit-tested |
 | `popup.c/.h` | 1356+75 | renderer: plain VT100/ECMA-48, one `write(2)` per frame, no terminal queries, layout, scrollbar, escaping of displayed names |
-| `matcher.c/.h` | 577+66 | trie over `$PATH` plus registered builtins/keywords; rebuilt when `$PATH` or one of its directories changes |
+| `matcher.c/.h` | 577+66 | trie over `$PATH` plus the shell's own names, replaced per line and patched in place; rebuilt when `$PATH` or one of its directories changes |
 | `ctxparse.c/.h` | 494+70 | which simple command the cursor is in, and every command word of a kept line for ranking; pure, no allocation |
 | `ranking.c/.h` | 405+66 | per-session frequency/recency, RAM only, bounded at 4,096 entries; commands, directories and whole lines counted apart |
 | `cache.c/.h` | 374+60 | directory cache keyed by device and inode + generation-checked result LRU |

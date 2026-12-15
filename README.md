@@ -30,8 +30,8 @@ $ gi
 ### IntelliSense popup
 
 - **Live command suggestions.** While you type a command name, the popup
-  lists matching `$PATH` executables, builtins and reserved words, each with
-  a one-line description.
+  lists matching `$PATH` executables, builtins, reserved words, aliases and
+  functions, each with a one-line description where one is known.
 - **Follows the command under the cursor.** After a pipe, `;`, `&&`, `$(`,
   a variable assignment or `sudo`, the popup works on the command being
   typed there: `cat notes.txt | grep -` offers grep's flags. Nothing is

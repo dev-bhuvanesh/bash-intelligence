@@ -13,8 +13,9 @@ Nothing here changes non-interactive Bash.  Scripts, pipes and
 What it does
 ------------
 * While you type a command name, a suggestion menu appears under the
-  cursor listing matching executables from $PATH, shell builtins and
-  reserved words -- updated after every keystroke, no TAB required.
+  cursor listing matching executables from $PATH, and the shell's
+  builtins, reserved words, aliases and functions as they stand at
+  that prompt -- updated after every keystroke, no TAB required.
   Each row carries a short description where one is known:
 
       $ gi
@@ -239,10 +240,15 @@ keystroke.  All are under lib/readline/, isolated from existing code:
   ctxparse.c/.h    which simple command the cursor is in: quotes,
                    comments, substitutions, separators, assignments and
                    prefix words such as sudo.  Pure; no allocation.
-  matcher.c/.h     trie over every executable in $PATH plus registered
-                   builtins/keywords.  Built lazily on first use,
-                   rebuilt when the value of $PATH changes or one of its
-                   directories does (checked once per prompt).
+  matcher.c/.h     trie over every executable in $PATH plus the
+                   shell's own names (builtins, reserved words,
+                   aliases, functions), replaced as a set at each
+                   prompt and patched in place when they change; a
+                   function named _like_this is a helper by
+                   convention and is not offered.  Built lazily on
+                   first use, rebuilt when the value of $PATH changes
+                   or one of its directories does (checked once per
+                   prompt).
                    Slab-allocated nodes; sibling lists keep memory at
                    ~1.1 MiB for 50,000 commands.
   cache.c/.h       (1) directory cache keyed by device and inode, so
@@ -302,17 +308,22 @@ Integration points (small, guarded):
                         only, names the key commands before ~/.inputrc
                         is read, gives the engine a hook that says what
                         each line being read is (command line, `read -e'
-                        reply, here-document, continuation), calls
-                        sugg_initialize(), registers the enabled
-                        builtins and the reserved words with the
-                        matcher.  At the first prompt it adds the pkg
+                        reply, here-document, continuation), another
+                        that lists the shell's own names at each
+                        prompt, and calls sugg_initialize().  At the
+                        first prompt it adds the pkg
                         builtin, when nothing else is called pkg, and
                         then its aliases, for names nothing else
                         answers to.  This is the only touch point in
                         the shell core.
   lib/readline/Makefile.in, Makefile.in, builtins/Makefile.in
                         build the new objects into libreadline and the
-                        pkg builtin's object into the shell.
+                        pkg builtin's object into the shell.  The
+                        engine reads readline internals (rlprivate.h),
+                        so it exists only in the bundled readline:
+                        built --with-installed-readline, the shell has
+                        no popup, and Makefile.in's suggengine.h tells
+                        bashline.c to leave the glue out.  pkg stays.
   MANIFEST              lists the new files, so support/mkclone copies
                         them.
 
@@ -454,6 +465,10 @@ Check that configure does not report "using gnutermcap" (it should
 say "using libtinfo", or "using libtermcap" where that is a link to
 it); the test suite also checks that the first prompt turns bracketed
 paste on.
+
+Built with --with-installed-readline, the shell has no IntelliSense:
+the engine reads readline internals that only the bundled copy
+provides.  The pkg builtin is built either way.
 
 
 Tests

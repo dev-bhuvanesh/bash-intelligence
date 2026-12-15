@@ -1538,6 +1538,45 @@ def main():
     t.send(b"\x15", settle=0.4)
     t.close()
 
+    # ---- 44. the shell's own names, as they stand at each prompt ---
+    # Builtins and reserved words were registered once, at startup: a
+    # function or alias defined at the prompt was never offered, and a
+    # builtin disabled with enable -n always was.
+    t = new_shell(env={"HISTFILE": ""})
+    t.send(b"zzfn_alpha () { :; }; _zzfn_helper () { :; }; "
+           b"alias zzal_beta=true\r", settle=0.6)
+    type_until_popup(t, b"zzfn")
+    check("names: a function defined at the prompt is offered",
+          "zzfn_alpha" in popup_text(t), t)
+    t.send(b"\x15", settle=0.4)
+    type_until_popup(t, b"zzal")
+    check("names: ... and an alias",
+          "zzal_beta" in popup_text(t), t)
+    t.send(b"\x15", settle=0.4)
+    t.send(b"_zzfn", settle=0.8)
+    check("names: a function named like a helper (_name) is not",
+          "_zzfn_helper" not in popup_text(t), t)
+    t.send(b"\x15", settle=0.4)
+    type_until_popup(t, b"calle")
+    check("names: an enabled builtin is offered",
+          "caller" in popup_text(t), t)
+    t.send(b"\x15", settle=0.4)
+    t.send(b"unset -f zzfn_alpha; unalias zzal_beta; enable -n caller\r",
+           settle=0.6)
+    t.send(b"zzfn", settle=0.8)
+    check("names: an unset function no longer is",
+          "zzfn_alpha" not in popup_text(t), t)
+    t.send(b"\x15", settle=0.4)
+    t.send(b"zzal", settle=0.8)
+    check("names: ... nor a removed alias",
+          "zzal_beta" not in popup_text(t), t)
+    t.send(b"\x15", settle=0.4)
+    t.send(b"calle", settle=0.8)
+    check("names: ... nor a disabled builtin",
+          "caller" not in popup_text(t), t)
+    t.send(b"\x15", settle=0.4)
+    t.close()
+
     check("renderer never queries the terminal (no ESC[6n)",
           not Term.saw_dsr)
 

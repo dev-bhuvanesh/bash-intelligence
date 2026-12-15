@@ -69,7 +69,10 @@
 #include <readline/rlconf.h>
 #include <readline/readline.h>
 #include <readline/history.h>
-#include <readline/suggestion.h>
+#include "suggengine.h"		/* HAVE_SUGG_ENGINE, from Makefile */
+#if defined (HAVE_SUGG_ENGINE)
+#  include <readline/suggestion.h>
+#endif
 #include <readline/rlmbutil.h>
 
 #include <glob/glob.h>
@@ -448,6 +451,7 @@ enable_hostname_completion (int on_or_off)
   return (old_value);
 }
 
+#if defined (HAVE_SUGG_ENGINE)
 /* Bash IntelliSense: what the line readline is about to read is.  Only
    a command line gets suggestions; a `read -e' reply is data, and so is
    a here-document body or the inside of a quoted string continued onto
@@ -469,6 +473,44 @@ bash_sugg_context (void)
     return ctx;
   return ctx | SUGG_CTX_ACTIVE;
 }
+
+/* Bash IntelliSense: the names a command can be besides a program on
+   $PATH, as they stand at this prompt - enabled builtins, the reserved
+   words, aliases and functions - asked for at the start of every
+   command line.  They were registered once, at startup, so a function
+   defined at the prompt was never offered and a disabled builtin
+   always was.  Reserved words that are not words ("{", "[[", "!") are
+   left out, and so are functions whose names begin with an underscore:
+   helpers by convention, of which bash-completion alone defines
+   hundreds. */
+static void
+bash_sugg_names (sugg_name_add_func_t *add)
+{
+  SHELL_VAR **funcs;
+#if defined (ALIAS)
+  alias_t **aliases;
+#endif
+  int i;
+
+  for (i = 0; i < num_shell_builtins; i++)
+    if (shell_builtins[i].name && (shell_builtins[i].flags & BUILTIN_ENABLED))
+      (*add) (shell_builtins[i].name);
+  for (i = 0; word_token_alist[i].word; i++)
+    if (ISALPHA ((unsigned char)word_token_alist[i].word[0]))
+      (*add) (word_token_alist[i].word);
+#if defined (ALIAS)
+  aliases = all_aliases ();
+  for (i = 0; aliases && aliases[i]; i++)
+    (*add) (aliases[i]->name);
+  FREE (aliases);
+#endif
+  funcs = all_visible_functions ();
+  for (i = 0; funcs && funcs[i]; i++)
+    if (funcs[i]->name[0] != '_')
+      (*add) (funcs[i]->name);
+  FREE (funcs);
+}
+#endif /* HAVE_SUGG_ENGINE */
 
 #if defined (ALIAS)
 /* The software assistant's everyday spellings, defined for interactive
@@ -526,8 +568,6 @@ bash_pkg_setup (void)
 {
   if (pkg_register_builtin () == 0)
     return;
-  if (sugg_enabled_p ())
-    sugg_add_command ("pkg");
 #if defined (ALIAS)
   bash_define_pkg_aliases ();
 #endif
@@ -628,8 +668,10 @@ initialize_readline (void)
   /* Bash IntelliSense: name the popup's key commands before the init
      file is read, so ~/.inputrc can bind them.  Interactive shells
      only: `bind -l' in a script lists what upstream lists. */
+#if defined (HAVE_SUGG_ENGINE)
   if (interactive_shell)
     sugg_register_functions ();
+#endif
 
   /* Bind defaults before binding our custom shell keybindings. */
   if (RL_ISSTATE(RL_STATE_INITIALIZED) == 0)
@@ -755,35 +797,20 @@ initialize_readline (void)
     posix_readline_initialize (1);
 #endif
 
+#if defined (HAVE_SUGG_ENGINE)
   /* Bash IntelliSense: the suggestion popup belongs to the interactive
      command line.  initialize_readline also runs for `bind' and
      `read -e' in scripts, which must see exactly what upstream Bash
      shows them, so nothing here happens unless the shell is
-     interactive.  The matcher learns the enabled builtins and the
-     reserved words, so they are suggested alongside $PATH
-     executables. */
+     interactive.  The shell's own names reach the engine line by line,
+     through bash_sugg_names. */
   if (interactive_shell)
     {
       sugg_set_context_hook (bash_sugg_context);
+      sugg_set_names_hook (bash_sugg_names);
       sugg_initialize ();
     }
-  if (sugg_enabled_p ())
-    {
-      static const char * const rwords[] =
-	{
-	  "if", "then", "else", "elif", "fi", "case", "esac", "for",
-	  "select", "while", "until", "do", "done", "in", "function",
-	  "time", "coproc", 0
-	};
-      int i;
-
-      for (i = 0; i < num_shell_builtins; i++)
-	if (shell_builtins[i].name &&
-	    (shell_builtins[i].flags & BUILTIN_ENABLED))
-	  sugg_add_command (shell_builtins[i].name);
-      for (i = 0; rwords[i]; i++)
-	sugg_add_command (rwords[i]);
-    }
+#endif
 
   /* The software assistant arrives with the first prompt.  A `bind' or
      `read -e' in a startup file brings readline up early, while the

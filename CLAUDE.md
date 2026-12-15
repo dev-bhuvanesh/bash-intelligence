@@ -108,9 +108,11 @@ Deliberately tiny:
   commands before `~/.inputrc` is read (`sugg_register_functions()`),
   installs `bash_sugg_context()` — the hook through which the shell tells
   the engine, per line, whether readline is reading a command line, a
-  continuation, a here-document body or a `read -e` reply — calls
-  `sugg_initialize()`, and registers the *enabled* builtins and the
-  reserved words with the matcher. At the first prompt — deferred
+  continuation, a here-document body or a `read -e` reply — installs
+  `bash_sugg_names()`, through which the engine asks at the start of
+  every command line for the enabled builtins, the reserved words, the
+  aliases and the functions as they stand then, and calls
+  `sugg_initialize()`. At the first prompt — deferred
   through `rl_startup_hook` when a startup file's `bind` brought
   readline up early — `bash_pkg_setup()` adds the `pkg` builtin
   (`pkg_register_builtin()`, in `pkg.def`) if nothing else answers to
@@ -119,7 +121,24 @@ Deliberately tiny:
   untouched.
 * Three `Makefile.in` files add the new object files and their
   dependencies; `MANIFEST` lists the new files so `support/mkclone`
-  copies them.
+  copies them. The top-level `Makefile.in` also writes `suggengine.h`,
+  which defines `HAVE_SUGG_ENGINE` only when readline is the bundled
+  copy; `bashline.c` compiles the engine glue under that guard, so a
+  build `--with-installed-readline` links without the engine, `pkg`
+  included.
+
+### Why the engine lives inside the bundled readline
+
+The engine reads readline internals that no installed `libreadline`
+promises: `_rl_last_c_pos`, `_rl_last_v_pos` and `_rl_vis_botlin` (where
+readline drew the edit line, which the popup is placed relative to),
+`_rl_keymap`, `_rl_echoing_p`, `_rl_input_queued`,
+`_rl_pushed_input_available`, `_rl_peek_macro_key` and
+`_rl_with_macro_input` (pending input, macros and the bindings it falls
+through to), all declared in `rlprivate.h`. They are why its sources
+sit in `lib/readline/` and are archived into `libreadline.a`, and why
+an installed readline gets no popup at all rather than one built on
+guesses.
 
 Everything else lives in new files under `lib/readline/`, plus
 `pkgmgr.c`/`pkgmgr.h` and `builtins/pkg.def`.
@@ -132,9 +151,9 @@ Everything else lives in new files under `lib/readline/`, plus
 
 | File | What was added |
 |---|---|
-| `bashline.c` | `#include <readline/suggestion.h>` and `"pkgmgr.h"`; `bash_sugg_context()`, `bash_define_pkg_aliases()`, `bash_pkg_setup()`, `bash_pkg_startup()`, and a guarded block in `initialize_readline()` |
+| `bashline.c` | `#include "suggengine.h"`, `<readline/suggestion.h>` (under `HAVE_SUGG_ENGINE`) and `"pkgmgr.h"`; `bash_sugg_context()`, `bash_sugg_names()`, `bash_define_pkg_aliases()`, `bash_pkg_setup()`, `bash_pkg_startup()`, and guarded blocks in `initialize_readline()` |
 | `lib/readline/Makefile.in` | New sources/headers/objects (`SUGGOBJ`) and their dependency rules |
-| `Makefile.in` | `pkgmgr.c`/`pkgmgr.o`; readline source/object lists (`READLINE_SOURCE` is what triggers the readline sub-make) |
+| `Makefile.in` | `pkgmgr.c`/`pkgmgr.o`; readline source/object lists (`READLINE_SOURCE` is what triggers the readline sub-make); the `suggengine.h` rule |
 | `builtins/Makefile.in` | `pkg.def` wiring and the `pkg.o` dependency rules |
 | `MANIFEST` | The feature's sources, `README.INTELLISENSE` and `tests/intellisense/` |
 
@@ -149,7 +168,7 @@ All new, all flat in `lib/readline/`. These twelve are the live path:
 | `suggestion.c/.h` | Engine and readline glue. Redisplay hook, named key commands and their fall-through, accept/preview logic and quoting, the cd browser, debounce, the per-line lifecycle. Everything it knows about the line being edited is one struct (`ls`), dropped whole when a line starts. |
 | `suggprov.c/.h` | The providers: `sugg_compute()` turns a line and a cursor into a candidate list (`sugg_list_t`) — the four modes, the command, directory, file and flag providers, and the argument-word reading they share. No readline or terminal state, so `unit_bench.c` tests it directly. |
 | `ctxparse.c/.h` | Which simple command the cursor is in, and every command word of a kept line for ranking (`sugg_command_words`). Pure functions over the line: no readline or shell state, no allocation. |
-| `matcher.c/.h` | Trie over every `$PATH` executable plus registered builtins/keywords. Slab-allocated, rebuilt when `$PATH` changes or one of its directories does (`sugg_matcher_revalidate()`, once per line). Also `sugg_matcher_foreach()`, a non-allocating enumerator used by the command provider and fuzzy search. |
+| `matcher.c/.h` | Trie over every `$PATH` executable plus the shell's own names — builtins, reserved words, aliases, functions — replaced as a set once per line (`sugg_matcher_shell_*`) and patched in place when they change. Slab-allocated, rebuilt when `$PATH` changes or one of its directories does (`sugg_matcher_revalidate()`, once per line). Also `sugg_matcher_foreach()`, a non-allocating enumerator used by the command provider and fuzzy search. |
 | `cache.c/.h` | Directory listing cache keyed by device and inode and validated by `dirstamp.c`, and a generation-checked LRU of complete query results. |
 | `dirstamp.c/.h` | One stamp of a directory — identity, nanosecond times, size — compared field by field; a listing read within two seconds of the directory's last change is re-read on next use. |
 | `histmatch.c/.h` | Promoted command lines from the engine's own session table in `ranking.c`, not the shell's history list. Session-only. |
@@ -221,7 +240,11 @@ suites.
   (`command_items` in `suggprov.c`), for the command under the cursor — after a
   pipe, `;`, `&&`, `$(`, an assignment or `sudo` as much as at the start
   of the line. Nothing is offered inside quotes, comments, arithmetic or
-  `${…}`.
+  `${…}`. Programs on `$PATH` are offered with the shell's own names as
+  they stand at each prompt: enabled builtins, reserved words, aliases
+  and functions — not functions named `_like_this`, helpers by
+  convention. A function defined at one prompt is offered at the next;
+  one unset, or a builtin disabled with `enable -n`, is not.
 * **Directory completion** after commands declaring `SUGG_ARG_DIR`;
   `../` pinned first, hidden directories excluded, ranked by use.
   Options before the directory (`cd -P `) are passed over.

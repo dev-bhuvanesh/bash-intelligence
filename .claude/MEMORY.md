@@ -299,6 +299,20 @@ costs 0.09-0.24 ms for every prefix, below the old provider's 0.11-0.55.
 If the comparator ever gains a key that is not "used" or "popular",
 this stopping rule has to learn it too.
 
+**D18. The shell's names are asked for at every prompt.** *(2026-12-15)*
+Builtins and a hard-coded list of reserved words used to be registered
+once, at startup, so a function or alias defined at the prompt was
+never offered and a builtin disabled with `enable -n` always was.
+`bash_sugg_names()` now lists enabled builtins, `word_token_alist`'s
+alphabetic words, aliases and functions (not `_helpers`) at the start
+of every command line; the matcher compares the set with the last one
+(one `memcmp` when nothing changed) and patches the trie in place when
+it did, with a terminal bit per reason so a program on `$PATH` survives
+a function of the same name being unset. Cost at the prompt with 300
+functions and 50 aliases: 0.41 -> 0.48 ms median; nothing per keystroke.
+The same change put the engine glue under `HAVE_SUGG_ENGINE` (3.5 in
+`.claude/CLAUDE.md`), because the engine needs readline internals.
+
 ---
 
 ## X — Documentation status

@@ -276,6 +276,50 @@ test_matcher_path_rebuild (void)
   free_vec (out, n);
 }
 
+/* The shell's own names come and go as a set, line by line. */
+static void
+test_matcher_shell (void)
+{
+  char *out[16];
+  unsigned int g;
+  int n;
+
+  fake_path = path_both;
+  sugg_matcher_invalidate ();
+  (void) sugg_matcher_known ("alpha1");		/* builds the trie */
+
+  sugg_matcher_shell_begin ();
+  sugg_matcher_shell_add ("zzsh_func");
+  sugg_matcher_shell_add ("alpha1");		/* a program too */
+  g = sugg_matcher_generation ();
+  CHECK ("matcher: a new set of shell names is applied",
+	 sugg_matcher_shell_end () != 0 && sugg_matcher_generation () != g
+	 && sugg_matcher_known ("zzsh_func"));
+  sugg_matcher_shell_begin ();
+  sugg_matcher_shell_add ("zzsh_func");
+  sugg_matcher_shell_add ("alpha1");
+  g = sugg_matcher_generation ();
+  CHECK ("matcher: the same set again changes nothing",
+	 sugg_matcher_shell_end () == 0 && sugg_matcher_generation () == g);
+  sugg_matcher_invalidate ();
+  CHECK ("matcher: shell names survive a rebuild",
+	 sugg_matcher_known ("zzsh_func"));
+  sugg_matcher_shell_begin ();
+  sugg_matcher_shell_add ("zzsh_other");
+  (void) sugg_matcher_shell_end ();
+  CHECK ("matcher: a name the next set leaves out is gone",
+	 sugg_matcher_known ("zzsh_func") == 0 &&
+	 sugg_matcher_known ("zzsh_other"));
+  CHECK ("matcher: ... but a program of that name stays",
+	 sugg_matcher_known ("alpha1"));
+  n = sugg_matcher_lookup ("zzsh", out, 16);
+  CHECK ("matcher: lookups see only the current set",
+	 n == 1 && strcmp (out[0], "zzsh_other") == 0);
+  free_vec (out, n);
+  sugg_matcher_shell_begin ();
+  (void) sugg_matcher_shell_end ();		/* leave no names behind */
+}
+
 /* Run once the fixtures are older than the racy window (after
    test_dircache_identity has waited it out). */
 static void
@@ -1658,6 +1702,7 @@ main (void)
 
   test_matcher_basic ();
   test_matcher_path_rebuild ();
+  test_matcher_shell ();
   test_dircache ();
   test_dircache_identity ();
   test_matcher_revalidate_quiet ();

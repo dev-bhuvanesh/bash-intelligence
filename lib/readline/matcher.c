@@ -64,9 +64,14 @@ typedef struct trie_node
   struct trie_node *child;	/* first child (smallest character) */
   struct trie_node *sibling;	/* next sibling (larger character) */
   unsigned char ch;		/* character on the edge leading here */
-  unsigned char terminal;	/* non-zero if a word ends at this node */
+  unsigned char terminal;	/* TERM_* bits: why a word ends here */
 }
 trie_node_t;
+
+/* Why a word is in the trie.  A name can be a program on $PATH and a
+   shell function at once; when the function goes, the program stays. */
+#define TERM_FIXED	1	/* $PATH, or sugg_matcher_add */
+#define TERM_SHELL	2	/* the shell's own names, replaced per line */
 
 /* Nodes are carved out of large slabs to avoid one malloc per node and
    to make teardown (rebuild on $PATH change) a handful of frees. */
@@ -80,8 +85,8 @@ typedef struct trie_slab
 }
 trie_slab_t;
 
-/* Extra names registered through sugg_matcher_add (shell builtins,
-   reserved words).  They are re-inserted after every rebuild. */
+/* Extra names registered through sugg_matcher_add.  They are
+   re-inserted after every rebuild. */
 typedef struct extra_name
 {
   struct extra_name *next;
@@ -96,6 +101,19 @@ static unsigned int trie_generation = 0;
 static int trie_dirty = 1;		/* rebuild needed */
 static char *trie_path_copy = 0;	/* $PATH value the trie was built from */
 static extra_name_t *extra_names = 0;
+
+/* The shell's own names (sugg_matcher_shell_*): each set is a run of
+   NUL-terminated names, kept whole so the next line's set can be told
+   apart from this one's with one comparison. */
+typedef struct name_set
+{
+  char *s;
+  size_t len, cap;
+}
+name_set_t;
+
+static name_set_t shell_cur, shell_next;
+static int shell_collecting = 0;
 
 /* The $PATH directories the trie was built from, as they were then, so
    that sugg_matcher_revalidate can tell whether a program was installed
@@ -179,9 +197,10 @@ trie_child (trie_node_t *node, unsigned char c)
   return nn;
 }
 
-/* Insert NAME into the trie.  Duplicate insertions are harmless. */
+/* Insert NAME into the trie for the reason BIT (TERM_*).  Duplicate
+   insertions are harmless. */
 static void
-trie_insert (const char *name)
+trie_insert (const char *name, int bit)
 {
   trie_node_t *n;
   const unsigned char *p;
@@ -203,10 +222,39 @@ trie_insert (const char *name)
   for (p = (const unsigned char *)name; *p; p++)
     n = trie_child (n, *p);
   if (n->terminal == 0)
+    trie_names++;
+  n->terminal |= (unsigned char) bit;
+}
+
+/* Withdraw the reason BIT for NAME.  The node stays, ending no word if
+   no other reason is left; the next rebuild reclaims it. */
+static void
+trie_unmark (const char *name, int bit)
+{
+  trie_node_t *n, *c;
+  const unsigned char *p;
+
+  for (n = trie_root, p = (const unsigned char *)name; n && *p; p++)
     {
-      n->terminal = 1;
-      trie_names++;
+      for (c = n->child; c && c->ch < *p; c = c->sibling)
+	;
+      n = (c && c->ch == *p) ? c : 0;
     }
+  if (n == 0 || n == trie_root || (n->terminal & bit) == 0)
+    return;
+  n->terminal &= (unsigned char) ~bit;
+  if (n->terminal == 0)
+    trie_names--;
+}
+
+/* Apply FN (NAME, BIT) to every name of SET. */
+static void
+set_apply (const name_set_t *set, void (*fn) (const char *, int), int bit)
+{
+  size_t i;
+
+  for (i = 0; i < set->len; i += strlen (set->s + i) + 1)
+    (*fn) (set->s + i, bit);
 }
 
 /* ---------------------------------------------------------------- */
@@ -256,7 +304,7 @@ trie_scan_dir (const char *dir)
       full[dl] = '/';
       memcpy (full + dl + 1, e->d_name, nl + 1);
       if (executable_file_p (full))
-	trie_insert (e->d_name);
+	trie_insert (e->d_name, TERM_FIXED);
       if (trie_names >= MATCHER_MAX_NAMES)
 	break;
     }
@@ -330,7 +378,8 @@ trie_build (void)
   xfree (copy);
 
   for (en = extra_names; en; en = en->next)
-    trie_insert (en->name);
+    trie_insert (en->name, TERM_FIXED);
+  set_apply (&shell_cur, trie_insert, TERM_SHELL);
 
   trie_dirty = 0;
   trie_generation++;
@@ -494,7 +543,7 @@ sugg_matcher_foreach (const char *prefix, sugg_matcher_cb_t fn, void *arg)
 }
 
 /* Public: exact membership test.  Walks the trie for NAME and checks
-   the terminal flag; O(strlen) with no allocation. */
+   the terminal bits; O(strlen) with no allocation. */
 int
 sugg_matcher_known (const char *name)
 {
@@ -535,7 +584,61 @@ sugg_matcher_add (const char *name)
   en->next = extra_names;
   extra_names = en;
   if (trie_root)
-    trie_insert (name);		/* already built: insert immediately */
+    trie_insert (name, TERM_FIXED);	/* already built: insert now */
+}
+
+/* Public: see matcher.h. */
+void
+sugg_matcher_shell_begin (void)
+{
+  shell_next.len = 0;
+  shell_collecting = 1;
+}
+
+void
+sugg_matcher_shell_add (const char *name)
+{
+  size_t l;
+
+  if (shell_collecting == 0 || name == 0 || *name == '\0')
+    return;
+  l = strlen (name);
+  if (l >= MATCHER_MAX_NAMELEN)
+    return;
+  if (shell_next.len + l + 1 > shell_next.cap)
+    {
+      shell_next.cap = (shell_next.len + l + 1) * 2 + 256;
+      shell_next.s = (char *)xrealloc (shell_next.s, shell_next.cap);
+    }
+  memcpy (shell_next.s + shell_next.len, name, l + 1);
+  shell_next.len += l + 1;
+}
+
+int
+sugg_matcher_shell_end (void)
+{
+  name_set_t t;
+
+  if (shell_collecting == 0)
+    return 0;
+  shell_collecting = 0;
+  if (shell_next.len == shell_cur.len &&
+      (shell_cur.len == 0 ||
+       memcmp (shell_next.s, shell_cur.s, shell_cur.len) == 0))
+    return 0;			/* the usual case: nothing changed */
+
+  /* A built trie is patched in place - this costs the names, not a
+     rescan of $PATH.  An unbuilt one takes the set when it is built. */
+  if (trie_root && trie_dirty == 0)
+    {
+      set_apply (&shell_cur, trie_unmark, TERM_SHELL);
+      set_apply (&shell_next, trie_insert, TERM_SHELL);
+    }
+  t = shell_cur;
+  shell_cur = shell_next;
+  shell_next = t;
+  trie_generation++;		/* cached results are stale */
+  return 1;
 }
 
 /* Public: current build generation. */

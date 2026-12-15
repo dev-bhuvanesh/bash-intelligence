@@ -40,6 +40,7 @@ Makefile
 /signames.h
 /syntax.c
 /version.h
+/suggengine.h
 /stdckdint.h
 /builtins/builtext.h
 /builtins/builtins.c
