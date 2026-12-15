@@ -261,100 +261,8 @@ pkg_detect_backend (void)
 }
 
 /* ------------------------------------------------------------------ */
-/*		     Common-name to package-name table		      */
+/*			  Names people use			      */
 /* ------------------------------------------------------------------ */
-
-/* One row per piece of software.  A NULL backend field means "the
-   same name as the generic column"; a field set to "" means the
-   software is not packaged for that backend by this table. */
-typedef struct pkg_alias
-{
-  const char *common;		/* normalized name the user may type */
-  const char *generic;		/* package name used when no override */
-  const char *apt;
-  const char *dnf;		/* also used for yum */
-  const char *pacman;
-  const char *zypper;
-}
-pkg_alias_t;
-
-static const pkg_alias_t pkg_aliases[] =
-{
-  /* editors and development */
-  { "visual studio code", "code",	 "code", "code", "visual-studio-code-bin", "code" },
-  { "vscode",		  "code",	 "code", "code", "visual-studio-code-bin", "code" },
-  { "vs code",		  "code",	 "code", "code", "visual-studio-code-bin", "code" },
-  { "sublime text",	  "sublime-text", 0, 0, "sublime-text-4", 0 },
-  { "neovim",		  "neovim",	 0, 0, 0, 0 },
-  { "vim",		  "vim",	 0, 0, 0, 0 },
-  { "emacs",		  "emacs",	 0, 0, 0, 0 },
-  { "git",		  "git",	 0, 0, 0, 0 },
-  { "docker",		  "docker-ce",	 "docker-ce", "docker-ce", "docker", "docker" },
-  { "docker compose",	  "docker-compose-plugin", "docker-compose-plugin",
-			  "docker-compose-plugin", "docker-compose", "docker-compose" },
-  { "node",		  "nodejs",	 0, 0, 0, 0 },
-  { "nodejs",		  "nodejs",	 0, 0, 0, 0 },
-  { "python",		  "python3",	 "python3", "python3", "python", "python3" },
-  { "python3",		  "python3",	 "python3", "python3", "python", "python3" },
-  { "openjdk",		  "default-jdk", "default-jdk", "java-latest-openjdk",
-			  "jdk-openjdk", "java-openjdk" },
-  { "java",		  "default-jdk", "default-jdk", "java-latest-openjdk",
-			  "jdk-openjdk", "java-openjdk" },
-  { "gcc",		  "gcc",	 0, 0, 0, 0 },
-  { "build essential",	  "build-essential", "build-essential", "gcc-c++",
-			  "base-devel", "gcc-c++" },
-  { "make",		  "make",	 0, 0, 0, 0 },
-  { "cmake",		  "cmake",	 0, 0, 0, 0 },
-
-  /* browsers */
-  { "google chrome",	  "google-chrome-stable", "google-chrome-stable",
-			  "google-chrome-stable", "google-chrome", "google-chrome-stable" },
-  { "chrome",		  "google-chrome-stable", "google-chrome-stable",
-			  "google-chrome-stable", "google-chrome", "google-chrome-stable" },
-  { "chromium",		  "chromium",	 "chromium-browser", "chromium", "chromium", "chromium" },
-  { "firefox",		  "firefox",	 0, 0, 0, "MozillaFirefox" },
-  { "brave",		  "brave-browser", 0, 0, "brave-bin", 0 },
-  { "brave browser",	  "brave-browser", 0, 0, "brave-bin", 0 },
-
-  /* media */
-  { "vlc media player",	  "vlc",	 0, 0, 0, 0 },
-  { "vlc",		  "vlc",	 0, 0, 0, 0 },
-  { "obs studio",	  "obs-studio",	 0, 0, 0, 0 },
-  { "obs",		  "obs-studio",	 0, 0, 0, 0 },
-  { "audacity",		  "audacity",	 0, 0, 0, 0 },
-  { "gimp",		  "gimp",	 0, 0, 0, 0 },
-  { "inkscape",		  "inkscape",	 0, 0, 0, 0 },
-  { "blender",		  "blender",	 0, 0, 0, 0 },
-  { "kdenlive",		  "kdenlive",	 0, 0, 0, 0 },
-  { "ffmpeg",		  "ffmpeg",	 0, 0, 0, 0 },
-  { "spotify",		  "spotify-client", "spotify-client", "spotify-client",
-			  "spotify", "spotify-client" },
-
-  /* communication */
-  { "discord",		  "discord",	 0, 0, 0, 0 },
-  { "telegram",		  "telegram-desktop", 0, 0, 0, 0 },
-  { "slack",		  "slack-desktop", 0, 0, "slack-desktop", 0 },
-  { "thunderbird",	  "thunderbird", 0, 0, 0, "MozillaThunderbird" },
-
-  /* office and utilities */
-  { "libreoffice",	  "libreoffice", 0, 0, 0, 0 },
-  { "steam",		  "steam",	 "steam", "steam", "steam", "steam" },
-  { "virtualbox",	  "virtualbox",	 0, 0, 0, 0 },
-  { "wine",		  "wine",	 0, 0, 0, 0 },
-  { "htop",		  "htop",	 0, 0, 0, 0 },
-  { "neofetch",		  "neofetch",	 0, 0, 0, 0 },
-  { "curl",		  "curl",	 0, 0, 0, 0 },
-  { "wget",		  "wget",	 0, 0, 0, 0 },
-  { "tmux",		  "tmux",	 0, 0, 0, 0 },
-  { "zsh",		  "zsh",	 0, 0, 0, 0 },
-  { "flatpak",		  "flatpak",	 0, 0, 0, 0 },
-  { "transmission",	  "transmission", 0, 0, 0, 0 },
-  { "filezilla",	  "filezilla",	 0, 0, 0, 0 },
-  { "gparted",		  "gparted",	 0, 0, 0, 0 },
-  { "openssh server",	  "openssh-server", "openssh-server", "openssh-server",
-			  "openssh", "openssh" },
-  { 0, 0, 0, 0, 0, 0 }
-};
 
 /* Normalize NAME for table lookup: lowercase, blanks and '-' runs
    collapsed to a single space, no leading or trailing blanks.
@@ -392,14 +300,196 @@ normalize_name (const char *name)
   return out;
 }
 
+/* Every other way people write the name of software the tables below
+   know, mapped to the one name those tables are keyed by.  The package
+   names, the vendor repositories and the download database used to
+   keep a list of spellings each, and the lists had drifted apart: a
+   name could reach the download but not the package, or the package
+   but not the vendor's repository.  Here a spelling reaches all three
+   at once.  Spellings are stored normalized (normalize_name).
+
+   A spelling is a name for people, never a package name: software
+   with no row in the package-name table is still looked up by what the
+   user typed (see pkg_resolve_name). */
+typedef struct pkg_spelling
+{
+  const char *spelling;
+  const char *name;
+}
+pkg_spelling_t;
+
+static const pkg_spelling_t pkg_spellings[] =
+{
+  { "vscode",				"visual studio code" },
+  { "vs code",				"visual studio code" },
+  { "code",				"visual studio code" },
+  { "msvscode",				"visual studio code" },
+  { "microsoft visual studio code",	"visual studio code" },
+  { "sublime",				"sublime text" },
+  { "sublime editor",			"sublime text" },
+  { "docker engine",			"docker" },
+  { "docker ce",			"docker" },
+  { "nodejs",				"node" },
+  { "node js",				"node" },
+  { "python3",				"python" },
+  { "java",				"openjdk" },
+  { "chrome",				"google chrome" },
+  { "chrome browser",			"google chrome" },
+  { "google chrome browser",		"google chrome" },
+  { "brave browser",			"brave" },
+  { "vlc media player",			"vlc" },
+  { "vlc player",			"vlc" },
+  { "obs",				"obs studio" },
+  { "obs project",			"obs studio" },
+  { "open broadcaster software",	"obs studio" },
+  { "spotify music",			"spotify" },
+  { "spotify client",			"spotify" },
+  { "discord app",			"discord" },
+  { "telegram desktop",			"telegram" },
+  { "slack app",			"slack" },
+  { "mozilla firefox",			"firefox" },
+  { "mozilla thunderbird",		"thunderbird" },
+  { "gnu image manipulation program",	"gimp" },
+  { "inkscape svg",			"inkscape" },
+  { "blender 3d",			"blender" },
+  { "audacity audio editor",		"audacity" },
+  { "kdenlive video editor",		"kdenlive" },
+  { "libre office",			"libreoffice" },
+  { "steam client",			"steam" },
+  { "postman api",			"postman" },
+  { "postman app",			"postman" },
+  { "notepad++",			"notepad plus plus" },
+  { "intellij",				"intellij idea" },
+  { "idea",				"intellij idea" },
+  { "intellij idea community",		"intellij idea" },
+  { "pycharm community",		"pycharm" },
+  { "androidstudio",			"android studio" },
+  { "zoom client",			"zoom" },
+  { "zoom meetings",			"zoom" },
+  { "skype app",			"skype" },
+  { "figma linux",			"figma" },
+  { "htop monitor",			"htop" },
+  { 0, 0 }
+};
+
+/* The name the tables use for NORM, a normalized name: the one it is
+   a spelling of, or NORM itself. */
+static const char *
+canonical_name (const char *norm)
+{
+  int i;
+
+  for (i = 0; pkg_spellings[i].spelling; i++)
+    if (strcmp (pkg_spellings[i].spelling, norm) == 0)
+      return pkg_spellings[i].name;
+  return norm;
+}
+
+/* ------------------------------------------------------------------ */
+/*			 Name to package name			      */
+/* ------------------------------------------------------------------ */
+
+/* One row per piece of software, by its name in pkg_spellings.  A
+   NULL backend field means "the same name as the generic column"; a
+   field set to "" means the software is not packaged for that backend
+   by this table.  A row needs a backend's field only where the generic
+   name is wrong there. */
+typedef struct pkg_alias
+{
+  const char *name;		/* as pkg_spellings maps to it */
+  const char *generic;		/* package name used when no override */
+  const char *apt;
+  const char *dnf;		/* also used for yum */
+  const char *pacman;
+  const char *zypper;
+  const char *apk;
+}
+pkg_alias_t;
+
+static const pkg_alias_t pkg_aliases[] =
+{
+  /* editors and development.  On Arch "code" is the distribution's
+     own build of the editor; Microsoft's is in the AUR, which pacman
+     cannot install from. */
+  { "visual studio code", "code",	 0, 0, 0, 0, "" },
+  { "sublime text",	  "sublime-text", 0, 0, "sublime-text-4", 0, "" },
+  { "neovim",		  "neovim",	 0, 0, 0, 0, 0 },
+  { "vim",		  "vim",	 0, 0, 0, 0, 0 },
+  { "emacs",		  "emacs",	 0, 0, 0, 0, 0 },
+  { "git",		  "git",	 0, 0, 0, 0, 0 },
+  { "docker",		  "docker-ce",	 "docker-ce", "docker-ce", "docker",
+			  "docker", "docker" },
+  { "docker compose",	  "docker-compose-plugin", "docker-compose-plugin",
+			  "docker-compose-plugin", "docker-compose",
+			  "docker-compose", "docker-cli-compose" },
+  { "node",		  "nodejs",	 0, 0, 0, 0, 0 },
+  { "python",		  "python3",	 "python3", "python3", "python",
+			  "python3", 0 },
+  { "openjdk",		  "default-jdk", "default-jdk", "java-latest-openjdk",
+			  "jdk-openjdk", "java-openjdk", 0 },
+  { "gcc",		  "gcc",	 0, 0, 0, 0, 0 },
+  { "build essential",	  "build-essential", "build-essential", "gcc-c++",
+			  "base-devel", "gcc-c++", "build-base" },
+  { "make",		  "make",	 0, 0, 0, 0, 0 },
+  { "cmake",		  "cmake",	 0, 0, 0, 0, 0 },
+
+  /* browsers */
+  { "google chrome",	  "google-chrome-stable", "google-chrome-stable",
+			  "google-chrome-stable", "google-chrome",
+			  "google-chrome-stable", "" },
+  { "chromium",		  "chromium",	 "chromium-browser", "chromium",
+			  "chromium", "chromium", 0 },
+  { "firefox",		  "firefox",	 0, 0, 0, "MozillaFirefox", 0 },
+  { "brave",		  "brave-browser", 0, 0, "brave-bin", 0, "" },
+
+  /* media */
+  { "vlc",		  "vlc",	 0, 0, 0, 0, 0 },
+  { "obs studio",	  "obs-studio",	 0, 0, 0, 0, 0 },
+  { "audacity",		  "audacity",	 0, 0, 0, 0, 0 },
+  { "gimp",		  "gimp",	 0, 0, 0, 0, 0 },
+  { "inkscape",		  "inkscape",	 0, 0, 0, 0, 0 },
+  { "blender",		  "blender",	 0, 0, 0, 0, 0 },
+  { "kdenlive",		  "kdenlive",	 0, 0, 0, 0, 0 },
+  { "ffmpeg",		  "ffmpeg",	 0, 0, 0, 0, 0 },
+  { "spotify",		  "spotify-client", "spotify-client",
+			  "spotify-client", "spotify", "spotify-client", "" },
+
+  /* communication */
+  { "discord",		  "discord",	 0, 0, 0, 0, "" },
+  { "telegram",		  "telegram-desktop", 0, 0, 0, 0, 0 },
+  { "slack",		  "slack-desktop", 0, 0, "slack-desktop", 0, "" },
+  { "thunderbird",	  "thunderbird", 0, 0, 0, "MozillaThunderbird", 0 },
+
+  /* office and utilities */
+  { "libreoffice",	  "libreoffice", 0, 0, 0, 0, 0 },
+  { "steam",		  "steam",	 0, 0, 0, 0, "" },
+  { "virtualbox",	  "virtualbox",	 0, 0, 0, 0, 0 },
+  { "wine",		  "wine",	 0, 0, 0, 0, 0 },
+  { "htop",		  "htop",	 0, 0, 0, 0, 0 },
+  { "neofetch",		  "neofetch",	 0, 0, 0, 0, 0 },
+  { "curl",		  "curl",	 0, 0, 0, 0, 0 },
+  { "wget",		  "wget",	 0, 0, 0, 0, 0 },
+  { "tmux",		  "tmux",	 0, 0, 0, 0, 0 },
+  { "zsh",		  "zsh",	 0, 0, 0, 0, 0 },
+  { "flatpak",		  "flatpak",	 0, 0, 0, 0, 0 },
+  { "transmission",	  "transmission", 0, 0, 0, 0, 0 },
+  { "filezilla",	  "filezilla",	 0, 0, 0, 0, 0 },
+  { "gparted",		  "gparted",	 0, 0, 0, 0, 0 },
+  { "openssh server",	  "openssh-server", "openssh-server",
+			  "openssh-server", "openssh", "openssh", 0 },
+  { 0, 0, 0, 0, 0, 0, 0 }
+};
+
 /* Find the row for a normalized name, or NULL. */
 static const pkg_alias_t *
 lookup_alias (const char *norm)
 {
+  const char *name;
   int i;
 
-  for (i = 0; pkg_aliases[i].common; i++)
-    if (strcmp (pkg_aliases[i].common, norm) == 0)
+  name = canonical_name (norm);
+  for (i = 0; pkg_aliases[i].name; i++)
+    if (strcmp (pkg_aliases[i].name, name) == 0)
       return &pkg_aliases[i];
   return 0;
 }
@@ -434,7 +524,7 @@ pkg_resolve_name (const char *user_name, pkg_backend_t b)
     {
       /* Not in the table: treat what the user typed as the package
 	 name itself, with blanks turned back into hyphens so that
-	 "obs studio" still reaches obs-studio. */
+	 "network manager" still reaches network-manager. */
       for (p = norm; *p; p++)
 	if (*p == ' ')
 	  *p = '-';
@@ -449,6 +539,7 @@ pkg_resolve_name (const char *user_name, pkg_backend_t b)
     case PKG_YUM:	chosen = a->dnf; break;
     case PKG_PACMAN:	chosen = a->pacman; break;
     case PKG_ZYPPER:	chosen = a->zypper; break;
+    case PKG_APK:	chosen = a->apk; break;
     default:		chosen = 0; break;
     }
   if (chosen == 0)
@@ -727,10 +818,17 @@ pkg_cmd_installed_query (pkg_backend_t b, const char *pkg)
 
 /* Software the distributions do not carry.  Each recipe adds the
    vendor's signing key and repository using that vendor's documented
-   procedure, and nothing else.  @S@ expands to the sudo prefix. */
+   procedure, and nothing else.  @S@ expands to the sudo prefix.
+
+   The dnf recipes (yum's too) write the repository file themselves,
+   as Microsoft documents for VS Code, rather than call dnf
+   config-manager: DNF5, Fedora's dnf since release 41, has no
+   --add-repo, and dnf4 needs a plugin for it.  They were unreachable
+   while the download database was always tried first, so nothing
+   noticed. */
 typedef struct repo_recipe
 {
-  const char *common;		/* normalized name, as in pkg_aliases */
+  const char *name;		/* as pkg_spellings maps to it */
   const char *vendor;		/* shown in the confirmation message */
   const char *apt;
   const char *dnf;		/* also used for yum */
@@ -747,8 +845,13 @@ static const repo_recipe_t repo_recipes[] =
     "echo 'deb [arch=amd64 signed-by=/etc/apt/keyrings/google-chrome.gpg] "
     "http://dl.google.com/linux/chrome/deb/ stable main' | "
     "@S@tee /etc/apt/sources.list.d/google-chrome.list >/dev/null",
-    "@S@dnf config-manager --add-repo "
-    "https://dl.google.com/linux/chrome/rpm/stable/x86_64",
+    "@S@rpm --import https://dl.google.com/linux/linux_signing_key.pub && "
+    "printf '%s\\n' '[google-chrome]' 'name=google-chrome' "
+    "'baseurl=https://dl.google.com/linux/chrome/rpm/stable/x86_64' "
+    "'enabled=1' 'gpgcheck=1' "
+    "'gpgkey=https://dl.google.com/linux/linux_signing_key.pub' | "
+    "@S@tee /etc/yum.repos.d/google-chrome.repo >/dev/null",
+    "@S@rpm --import https://dl.google.com/linux/linux_signing_key.pub && "
     "@S@zypper addrepo -f "
     "https://dl.google.com/linux/chrome/rpm/stable/x86_64 google-chrome" },
 
@@ -760,8 +863,11 @@ static const repo_recipe_t repo_recipes[] =
     "https://packages.microsoft.com/repos/code stable main' | "
     "@S@tee /etc/apt/sources.list.d/vscode.list >/dev/null",
     "@S@rpm --import https://packages.microsoft.com/keys/microsoft.asc && "
-    "@S@dnf config-manager --add-repo "
-    "https://packages.microsoft.com/yumrepos/vscode",
+    "printf '%s\\n' '[code]' 'name=Visual Studio Code' "
+    "'baseurl=https://packages.microsoft.com/yumrepos/vscode' 'enabled=1' "
+    "'gpgcheck=1' "
+    "'gpgkey=https://packages.microsoft.com/keys/microsoft.asc' | "
+    "@S@tee /etc/yum.repos.d/vscode.repo >/dev/null",
     "@S@rpm --import https://packages.microsoft.com/keys/microsoft.asc && "
     "@S@zypper addrepo -f "
     "https://packages.microsoft.com/yumrepos/vscode vscode" },
@@ -775,8 +881,8 @@ static const repo_recipe_t repo_recipes[] =
     "https://download.docker.com/linux/ubuntu $(. /etc/os-release && "
     "echo ${UBUNTU_CODENAME:-$VERSION_CODENAME}) stable\" | "
     "@S@tee /etc/apt/sources.list.d/docker.list >/dev/null",
-    "@S@dnf config-manager --add-repo "
-    "https://download.docker.com/linux/fedora/docker-ce.repo",
+    "curl -fsSL https://download.docker.com/linux/fedora/docker-ce.repo | "
+    "@S@tee /etc/yum.repos.d/docker-ce.repo >/dev/null",
     0 },
 
   { "brave", "Brave Software",
@@ -786,40 +892,29 @@ static const repo_recipe_t repo_recipes[] =
     "echo 'deb [signed-by=/etc/apt/keyrings/brave-browser-archive-keyring.gpg] "
     "https://brave-browser-apt-release.s3.brave.com/ stable main' | "
     "@S@tee /etc/apt/sources.list.d/brave-browser-release.list >/dev/null",
-    "@S@rpm --import https://brave-browser-rpm-release.s3.brave.com/brave-core.asc && "
-    "@S@dnf config-manager --add-repo "
-    "https://brave-browser-rpm-release.s3.brave.com/brave-browser.repo",
+    "@S@rpm --import "
+    "https://brave-browser-rpm-release.s3.brave.com/brave-core.asc && "
+    "curl -fsSL "
+    "https://brave-browser-rpm-release.s3.brave.com/brave-browser.repo | "
+    "@S@tee /etc/yum.repos.d/brave-browser.repo >/dev/null",
     0 },
 
   { 0, 0, 0, 0, 0 }
 };
 
-/* Aliases that share a recipe with another entry. */
-static const char *
-repo_canonical_name (const char *norm)
-{
-  if (strcmp (norm, "chrome") == 0)
-    return "google chrome";
-  if (strcmp (norm, "vscode") == 0 || strcmp (norm, "vs code") == 0)
-    return "visual studio code";
-  if (strcmp (norm, "brave browser") == 0)
-    return "brave";
-  return norm;
-}
-
 static const repo_recipe_t *
 lookup_recipe (const char *user_name)
 {
   char *norm;
-  const char *canon;
+  const char *name;
   int i;
 
   if (user_name == 0)
     return 0;
   norm = normalize_name (user_name);
-  canon = repo_canonical_name (norm);
-  for (i = 0; repo_recipes[i].common; i++)
-    if (strcmp (repo_recipes[i].common, canon) == 0)
+  name = canonical_name (norm);
+  for (i = 0; repo_recipes[i].name; i++)
+    if (strcmp (repo_recipes[i].name, name) == 0)
       {
 	free (norm);
 	return &repo_recipes[i];
@@ -888,37 +983,44 @@ pkg_cmd_available_query (pkg_backend_t b, const char *pkg)
 /* ------------------------------------------------------------------ */
 
 /* The official installation commands for software people ask for by
-   name.  Most are snaps, which work the same on every distribution;
-   each row holds an ordered list for software that needs several
-   steps.  The aliases column lets one row answer to every spelling
-   users type.  Commands are templates: @S@ is the sudo prefix and @Y@
-   the assume-yes option, as for the package manager commands. */
+   name.  Most are snaps, which work the same on every distribution
+   that has snapd; each row holds an ordered list for software that
+   needs several steps.  Rows are keyed by the names pkg_spellings maps
+   to, so every spelling users type reaches them.  Commands are
+   templates: @S@ is the sudo prefix and @Y@ the assume-yes option, as
+   for the package manager commands.
+
+   A row that needs one package manager says which: Chrome's download
+   is a .deb, which only apt installs.  pkg_download_usable() reads
+   that, and whether snapd is there for a snap, so install falls back
+   to a download only where it can run, and to the vendor's repository
+   everywhere else. */
 typedef struct dl_entry
 {
-  const char *name;			/* canonical, normalized */
-  const char *aliases;			/* '|'-separated, normalized */
+  const char *name;			/* as pkg_spellings maps to it */
   const char *cmds[PKG_DOWNLOAD_MAX_CMDS];
   const char *check;			/* test for "already installed";
 					   NULL means derive it from the
 					   snap name in cmds[0] */
   const char *remove;			/* uninstall command; NULL means
 					   derive "snap remove <name>" */
+  pkg_backend_t only;			/* PKG_NONE: no package manager
+					   needed; otherwise the one the
+					   commands need */
 }
 dl_entry_t;
 
 static const dl_entry_t dl_entries[] =
 {
-  { "steam", "steam|steam client",
-    { "@S@snap install steam", 0, 0, 0 } },
+  { "steam",		  { "@S@snap install steam", 0, 0, 0 } },
 
-  { "visual studio code", "vscode|vs code|code|msvscode|microsoft visual studio code",
-    { "@S@snap install code --classic", 0, 0, 0 } },
+  { "visual studio code", { "@S@snap install code --classic", 0, 0, 0 } },
 
   /* One command, run in a subshell around a private directory.  The
      package used to be downloaded to a fixed name in /tmp and installed
      from there with sudo, which left the time spent at the password
      prompt for another local user to replace the file. */
-  { "google chrome", "chrome|google chrome browser|chrome browser",
+  { "google chrome",
     { "( [ \"$(dpkg --print-architecture 2>/dev/null)\" = amd64 ] || "
       "{ echo 'pkg: this download is a .deb for Debian and Ubuntu on amd64' >&2; "
       "exit 1; } && "
@@ -933,135 +1035,86 @@ static const dl_entry_t dl_entries[] =
        delete and download both believe Chrome was still installed. */
     "dpkg-query -W -f='${Status}' google-chrome-stable 2>/dev/null | "
     "grep -q '^install ok installed$'",
-    "@S@apt-get remove@Y@ google-chrome-stable" },
+    "@S@apt-get remove@Y@ google-chrome-stable",
+    PKG_APT },
 
-  { "discord", "discord app",
-    { "@S@snap install discord", 0, 0, 0 } },
-
-  { "spotify", "spotify music|spotify client",
-    { "@S@snap install spotify", 0, 0, 0 } },
-
-  { "postman", "postman api|postman app",
-    { "@S@snap install postman", 0, 0, 0 } },
-
-  { "vlc", "vlc media player|vlc player",
-    { "@S@snap install vlc", 0, 0, 0 } },
-
-  { "obs studio", "obs|obs project|open broadcaster software",
-    { "@S@snap install obs-studio", 0, 0, 0 } },
-
-  { "slack", "slack app",
-    { "@S@snap install slack", 0, 0, 0 } },
-
-  { "telegram", "telegram desktop",
-    { "@S@snap install telegram-desktop", 0, 0, 0 } },
-
-  { "firefox", "mozilla firefox",
-    { "@S@snap install firefox", 0, 0, 0 } },
-
-  { "thunderbird", "mozilla thunderbird",
-    { "@S@snap install thunderbird", 0, 0, 0 } },
-
-  { "gimp", "gnu image manipulation program",
-    { "@S@snap install gimp", 0, 0, 0 } },
-
-  { "inkscape", "inkscape svg",
-    { "@S@snap install inkscape", 0, 0, 0 } },
-
-  { "blender", "blender 3d",
-    { "@S@snap install blender --classic", 0, 0, 0 } },
-
-  { "audacity", "audacity audio editor",
-    { "@S@snap install audacity", 0, 0, 0 } },
-
-  { "kdenlive", "kdenlive video editor",
-    { "@S@snap install kdenlive", 0, 0, 0 } },
-
-  { "libreoffice", "libre office",
-    { "@S@snap install libreoffice", 0, 0, 0 } },
-
-  { "notepad plus plus", "notepad++|notepadqq",
-    { "@S@snap install notepad-plus-plus", 0, 0, 0 } },
-
-  { "sublime text", "sublime|sublime editor",
+  { "discord",		  { "@S@snap install discord", 0, 0, 0 } },
+  { "spotify",		  { "@S@snap install spotify", 0, 0, 0 } },
+  { "postman",		  { "@S@snap install postman", 0, 0, 0 } },
+  { "vlc",		  { "@S@snap install vlc", 0, 0, 0 } },
+  { "obs studio",	  { "@S@snap install obs-studio", 0, 0, 0 } },
+  { "slack",		  { "@S@snap install slack", 0, 0, 0 } },
+  { "telegram",		  { "@S@snap install telegram-desktop", 0, 0, 0 } },
+  { "firefox",		  { "@S@snap install firefox", 0, 0, 0 } },
+  { "thunderbird",	  { "@S@snap install thunderbird", 0, 0, 0 } },
+  { "gimp",		  { "@S@snap install gimp", 0, 0, 0 } },
+  { "inkscape",		  { "@S@snap install inkscape", 0, 0, 0 } },
+  { "blender",		  { "@S@snap install blender --classic", 0, 0, 0 } },
+  { "audacity",		  { "@S@snap install audacity", 0, 0, 0 } },
+  { "kdenlive",		  { "@S@snap install kdenlive", 0, 0, 0 } },
+  { "libreoffice",	  { "@S@snap install libreoffice", 0, 0, 0 } },
+  { "notepad plus plus",  { "@S@snap install notepad-plus-plus", 0, 0, 0 } },
+  { "sublime text",
     { "@S@snap install sublime-text --classic", 0, 0, 0 } },
-
-  { "intellij idea", "intellij|idea|intellij idea community",
+  { "intellij idea",
     { "@S@snap install intellij-idea-community --classic", 0, 0, 0 } },
-
-  { "pycharm", "pycharm community",
+  { "pycharm",
     { "@S@snap install pycharm-community --classic", 0, 0, 0 } },
-
-  { "android studio", "androidstudio",
+  { "android studio",
     { "@S@snap install android-studio --classic", 0, 0, 0 } },
+  { "node",		  { "@S@snap install node --classic", 0, 0, 0 } },
+  { "docker",		  { "@S@snap install docker", 0, 0, 0 } },
+  { "brave",		  { "@S@snap install brave", 0, 0, 0 } },
+  { "zoom",		  { "@S@snap install zoom-client", 0, 0, 0 } },
+  { "skype",		  { "@S@snap install skype", 0, 0, 0 } },
+  { "figma",		  { "@S@snap install figma-linux", 0, 0, 0 } },
+  { "htop",		  { "@S@snap install htop", 0, 0, 0 } },
 
-  { "node", "nodejs|node js",
-    { "@S@snap install node --classic", 0, 0, 0 } },
-
-  { "docker", "docker engine|docker ce",
-    { "@S@snap install docker", 0, 0, 0 } },
-
-  { "brave", "brave browser",
-    { "@S@snap install brave", 0, 0, 0 } },
-
-  { "zoom", "zoom client|zoom meetings",
-    { "@S@snap install zoom-client", 0, 0, 0 } },
-
-  { "skype", "skype app",
-    { "@S@snap install skype", 0, 0, 0 } },
-
-  { "figma", "figma linux",
-    { "@S@snap install figma-linux", 0, 0, 0 } },
-
-  { "htop", "htop monitor",
-    { "@S@snap install htop", 0, 0, 0 } },
-
-  { 0, 0, { 0, 0, 0, 0 } }
+  { 0, { 0, 0, 0, 0 } }
 };
-
-/* Does NORM equal the entry's name or one of its '|'-separated
-   aliases? */
-static int
-dl_entry_matches (const dl_entry_t *e, const char *norm)
-{
-  const char *p, *q;
-  size_t len;
-
-  if (strcmp (e->name, norm) == 0)
-    return 1;
-  if (e->aliases == 0)
-    return 0;
-  len = strlen (norm);
-  for (p = e->aliases; *p; p = q)
-    {
-      q = strchr (p, '|');
-      if (q == 0)
-	q = p + strlen (p);
-      if ((size_t)(q - p) == len && strncmp (p, norm, len) == 0)
-	return 1;
-      if (*q == '|')
-	q++;
-    }
-  return 0;
-}
 
 static const dl_entry_t *
 dl_lookup (const char *user_name)
 {
   char *norm;
+  const char *name;
   int i;
 
   if (user_name == 0 || *user_name == '\0')
     return 0;
   norm = normalize_name (user_name);
+  name = canonical_name (norm);
   for (i = 0; dl_entries[i].name; i++)
-    if (dl_entry_matches (&dl_entries[i], norm))
+    if (strcmp (dl_entries[i].name, name) == 0)
       {
 	free (norm);
 	return &dl_entries[i];
       }
   free (norm);
   return 0;
+}
+
+/* The snap a download entry installs, copied into BUF, or NULL when
+   the entry does not install a snap.  Every snap row's first command
+   names it, so the table need not say it twice. */
+static const char *
+dl_snap_name (const dl_entry_t *e, char *buf, size_t bufsize)
+{
+  const char *p, *q;
+  size_t n;
+
+  p = (e && e->cmds[0]) ? strstr (e->cmds[0], "snap install ") : 0;
+  if (p == 0)
+    return 0;
+  p += 13;				/* past "snap install " */
+  for (q = p; *q && *q != ' '; q++)
+    ;
+  n = (size_t)(q - p);
+  if (n == 0 || n >= bufsize)
+    return 0;
+  memcpy (buf, p, n);
+  buf[n] = '\0';
+  return buf;
 }
 
 const char *
@@ -1071,6 +1124,31 @@ pkg_download_match (const char *user_name)
 
   e = dl_lookup (user_name);
   return e ? e->name : 0;
+}
+
+pkg_backend_t
+pkg_download_backend (const char *user_name)
+{
+  const dl_entry_t *e;
+
+  e = dl_lookup (user_name);
+  return e ? e->only : PKG_NONE;
+}
+
+int
+pkg_download_usable (const char *user_name, pkg_backend_t b)
+{
+  const dl_entry_t *e;
+  char buf[128];
+
+  e = dl_lookup (user_name);
+  if (e == 0)
+    return 0;
+  if (e->only != PKG_NONE && e->only != b)
+    return 0;
+  if (dl_snap_name (e, buf, sizeof (buf)) && pkg_tool_present ("snap") == 0)
+    return 0;
+  return 1;
 }
 
 /* Expand one download-database template.  The only commands in the
@@ -1104,8 +1182,8 @@ char *
 pkg_download_check_cmd (const char *user_name)
 {
   const dl_entry_t *e;
-  const char *p, *q;
-  char snapname[128], *out;
+  char buf[128], *out;
+  const char *snap;
   size_t n;
 
   e = dl_lookup (user_name);
@@ -1113,22 +1191,12 @@ pkg_download_check_cmd (const char *user_name)
     return 0;
   if (e->check)
     return savestring ((char *)e->check);
-
-  p = e->cmds[0] ? strstr (e->cmds[0], "snap install ") : 0;
-  if (p == 0)
+  snap = dl_snap_name (e, buf, sizeof (buf));
+  if (snap == 0)
     return 0;
-  p += 13;				/* past "snap install " */
-  for (q = p; *q && *q != ' '; q++)
-    ;
-  n = (size_t)(q - p);
-  if (n == 0 || n >= sizeof (snapname))
-    return 0;
-  memcpy (snapname, p, n);
-  snapname[n] = '\0';
-
-  n = strlen (snapname) + 40;
+  n = strlen (snap) + 40;
   out = (char *)xmalloc (n);
-  snprintf (out, n, "snap list %s >/dev/null 2>&1", snapname);
+  snprintf (out, n, "snap list %s >/dev/null 2>&1", snap);
   return out;
 }
 
@@ -1140,8 +1208,8 @@ char *
 pkg_download_remove_cmd (const char *user_name)
 {
   const dl_entry_t *e;
-  const char *p, *q;
-  char snapname[128], *out;
+  char buf[128], *out;
+  const char *snap;
   size_t n;
 
   e = dl_lookup (user_name);
@@ -1149,45 +1217,13 @@ pkg_download_remove_cmd (const char *user_name)
     return 0;
   if (e->remove)
     return dl_expand (e->remove);
-
-  p = e->cmds[0] ? strstr (e->cmds[0], "snap install ") : 0;
-  if (p == 0)
+  snap = dl_snap_name (e, buf, sizeof (buf));
+  if (snap == 0)
     return 0;
-  p += 13;
-  for (q = p; *q && *q != ' '; q++)
-    ;
-  n = (size_t)(q - p);
-  if (n == 0 || n >= sizeof (snapname))
-    return 0;
-  memcpy (snapname, p, n);
-  snapname[n] = '\0';
-
-  n = strlen (snapname) + 32;
+  n = strlen (snap) + 32;
   out = (char *)xmalloc (n);
-  snprintf (out, n, "%ssnap remove %s", sudo_prefix (), snapname);
+  snprintf (out, n, "%ssnap remove %s", sudo_prefix (), snap);
   return out;
-}
-
-/* Extract the snap name a download entry installs, or NULL when the
-   entry does not install a snap. */
-static const char *
-dl_snap_name (const dl_entry_t *e, char *buf, size_t bufsize)
-{
-  const char *p, *q;
-  size_t n;
-
-  p = (e && e->cmds[0]) ? strstr (e->cmds[0], "snap install ") : 0;
-  if (p == 0)
-    return 0;
-  p += 13;
-  for (q = p; *q && *q != ' '; q++)
-    ;
-  n = (size_t)(q - p);
-  if (n == 0 || n >= bufsize)
-    return 0;
-  memcpy (buf, p, n);
-  buf[n] = '\0';
-  return buf;
 }
 
 /* "snap" when the entry installs a snap, NULL otherwise: used to

@@ -264,6 +264,7 @@ download_builtin_op (WORD_LIST *args, int assume_yes, int dry_run)
   char *name;
   char buf[64];
   int n, i, r, needs_snap;
+  pkg_backend_t only;
 
   name = join_words (args);
   n = pkg_download_cmds (name, cmds, PKG_DOWNLOAD_MAX_CMDS);
@@ -272,6 +273,24 @@ download_builtin_op (WORD_LIST *args, int assume_yes, int dry_run)
       printf ("Software \"%s\" is not recognized.\n", name);
       printf ("No installation command is available.\n");
       free (name);
+      return (EXECUTION_FAILURE);
+    }
+
+  /* A download that needs one package manager (Chrome's is a .deb,
+     which apt installs) can only fail on a system without it.  Say
+     what can work instead of showing a command that cannot.  Finding
+     the package manager runs nothing, so a dry run says the same. */
+  only = pkg_download_backend (name);
+  if (only != PKG_NONE && only != pkg_detect_backend ())
+    {
+      canon = pkg_download_match (name);
+      printf ("Software:  %s\n", canon ? canon : name);
+      printf ("Its official download is a package for %s, which this "
+	      "system does not use.\n", pkg_backend_name (only));
+      printf ("Try \"pkg install %s\", which uses this system's package "
+	      "manager.\n", name);
+      free (name);
+      free_cmds (cmds, n);
       return (EXECUTION_FAILURE);
     }
 
@@ -661,12 +680,17 @@ pkg_builtin (WORD_LIST *list)
 
 	  /* The curated database holds the vendor's own documented
 	     way of installing this software (a snap, or a package
-	     downloaded straight from the vendor).  Prefer it: it
-	     needs no third-party repository added to the system. */
+	     downloaded straight from the vendor).  Prefer it where it
+	     can run, since it adds no third-party repository to the
+	     system.  It was preferred everywhere, so the vendors'
+	     repository recipes for dnf and zypper were never reached:
+	     Fedora was offered Chrome's .deb, and a system without
+	     snapd a snap. */
 	  {
 	    char *dl;
 
-	    dl = pkg_download_joined_cmd (name);
+	    dl = pkg_download_usable (name, backend)
+		 ? pkg_download_joined_cmd (name) : 0;
 	    if (dl)
 	      {
 		printf ("\n  %s is not in this system's repositories; "
@@ -697,8 +721,15 @@ pkg_builtin (WORD_LIST *list)
 	      printf ("\n  %s is not in the repositories configured on "
 		      "this system,\n  and no repository recipe for it is "
 		      "known.\n", pkg);
-	      printf ("  Check the vendor's Linux download page, or try "
-		      "\"pkg info %s\".\n", pkg);
+	      /* Reached with a snap in the database only when snapd is
+		 missing: say what would make it work. */
+	      if (pkg_download_source (name))
+		printf ("  It is published as a snap: install snapd "
+			"(\"install snapd\"), then run\n  \"pkg download "
+			"%s\".\n", name);
+	      else
+		printf ("  Check the vendor's Linux download page, or try "
+			"\"pkg info %s\".\n", pkg);
 	      free (cmd);
 	      free (name);
 	      free (pkg);
@@ -780,7 +811,11 @@ N_("Install, update, remove or describe software by its everyday name.\n\
     download uses a curated database of the official installation\n\
     commands (mostly snaps, which behave the same on every distribution)\n\
     and runs them after showing them; names not in that database are\n\
-    reported as unrecognized.\n\
+    reported as unrecognized.  When install finds the software missing\n\
+    from the configured repositories, it uses that database's command\n\
+    where it can run here (a snap needs snapd; Chrome's download is a\n\
+    .deb for apt), and otherwise adds the vendor's own repository,\n\
+    saying so before it asks.\n\
     \n\
     If the software is already installed, install reports that and stops\n\
     without downloading anything; use update to upgrade it.\n\

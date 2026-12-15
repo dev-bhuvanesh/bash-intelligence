@@ -82,8 +82,12 @@ pkg download visual studio code
 
 - Detects the system package manager: **apt, dnf, yum, pacman, zypper or
   apk**.
-- Translates everyday names into real package names, and includes setup
-  steps for vendors' own repositories and snaps.
+- Translates everyday names into real package names: one table of
+  spellings ("vscode", "VS Code", "code") serves every operation.
+- Software the distribution does not carry is installed the vendor's own
+  way: its snap where snapd is installed, Chrome's `.deb` on apt, and
+  otherwise the vendor's repository and signing key, which `pkg` says
+  before it asks.
 - Prints the exact command first and runs it only after you answer `y`;
   the package manager then shows its own transaction and asks as well.
   `info` is read only. With no terminal to ask on, such as input from a

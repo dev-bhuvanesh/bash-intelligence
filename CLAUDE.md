@@ -217,7 +217,7 @@ suites.
 
 | File | Responsibility |
 |---|---|
-| `pkgmgr.c/.h` | All backend logic: package-manager detection, name resolution, command builders, third-party repo recipes, snap "download database". **Executes nothing** — every function returns a string. |
+| `pkgmgr.c/.h` | All backend logic: package-manager detection, name resolution, command builders, third-party repo recipes, snap "download database". One spelling table (`pkg_spellings[]`) maps every name people type to the one name all three tables are keyed by; a download row names the package manager it needs, and `pkg_download_usable()` says whether it can run here. **Executes nothing** — every function returns a string. |
 | `builtins/pkg.def` | The builtin wrapper. It has no `$BUILTIN` stanza, so `pkg` is not in the static builtin table: `pkg_register_builtin()` adds it at the first interactive prompt, the way `enable -f` adds a loadable builtin, and only when no command on `$PATH`, function, alias or builtin is called `pkg`. Argument parsing (`-y`, `-n`), printing the resolved command, the confirmation prompt, and dispatch. The **only** place a command is run: each runs as `/bin/sh -c CMD` in its own process, handed to the executor already split and unexpanded with function lookup off, as the `command` builtin does, so the caller's aliases and functions never apply. A dry run (`-n`) runs nothing at all, probes included; probes run with `errexit` and the `ERR` trap suspended, as the condition of an `if` would. |
 
 ### Documentation, tests and CI
@@ -318,7 +318,11 @@ suites.
   frame width is unchanged.
 * **`pkg` builtin** — install/update/delete/info/download with distro
   detection, name resolution, vendor recipes, snap awareness, and a
-  confirmation gate. `-n` is a true dry run; `-y` answers both `pkg`'s
+  confirmation gate. Software missing from the configured repositories
+  is installed from its download where that can run (a snap needs
+  snapd; Chrome's `.deb` needs apt), and otherwise from the vendor's
+  repository; `download` on a system its row cannot serve says so and
+  runs nothing. `-n` is a true dry run; `-y` answers both `pkg`'s
   prompt and the package manager's. Every command runs exactly as
   printed, in `/bin/sh`: the user's aliases and functions do not apply.
   `pkg` exists at the interactive prompt only, and only when nothing

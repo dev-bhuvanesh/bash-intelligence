@@ -464,7 +464,7 @@ shell files.
 
 | File | Responsibility |
 |---|---|
-| [pkgmgr.c](../pkgmgr.c) (1281 lines) | backend: manager detection, name resolution, command builders, vendor recipes. **Executes nothing** — every function returns a string |
+| [pkgmgr.c](../pkgmgr.c) (1317 lines) | backend: manager detection, name resolution, command builders, vendor recipes, the download database. One spelling table, `pkg_spellings[]`, serves all three name-keyed tables; `pkg_download_usable()` says whether a download can run here (a row's `only` package manager, snapd for a snap). **Executes nothing** — every function returns a string |
 | [builtins/pkg.def](../builtins/pkg.def) | the builtin. No `$BUILTIN` stanza: `pkg_register_builtin()` adds it to the builtin table at the first interactive prompt, and only when nothing on `$PATH`, no function, alias or builtin is called `pkg`, so scripts see upstream's builtins exactly. Argument parsing (`-y`, `-n`), the confirmation gate, dispatch. The **only** place a command runs: `run_command()` ([:132](../builtins/pkg.def#L132)) hands the executor `/bin/sh -c CMD` already split and unexpanded, with function lookup off, so the caller's aliases and functions never apply. `-n` runs nothing, probes included; probes suspend `errexit` and the `ERR` trap |
 | external `ls` | system GNU Coreutils command selected through `PATH`; IntelliSense only suggests it and its curated flags |
 
@@ -492,6 +492,19 @@ capitalised, no trailing period** — "List files", "Change directory". A
 family prefix must be at least three characters and reachable. If you do
 not know what a command does, **leave it out** — a blank is correct;
 invented text is a defect.
+
+### Teach `pkg` a name
+
+One place per fact, in [pkgmgr.c](../pkgmgr.c). Another spelling of
+software already known: a row in `pkg_spellings[]`, stored normalized
+(lowercase, `-` and `_` as one space). Its package name differs between
+package managers: a row in `pkg_aliases[]`, filling a backend's field
+only where the generic name is wrong there, and `""` only where the
+software is certainly not packaged. Its vendor's repository: a row in
+`repo_recipes[]`, the vendor's documented procedure and nothing else.
+An official download: a row in `dl_entries[]`, with `only` set if its
+commands need one package manager. Never guess a package name; leave
+the field NULL instead.
 
 ### Add a new module
 

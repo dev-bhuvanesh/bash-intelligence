@@ -328,6 +328,182 @@ test_resolution (void)
   release (p);
 }
 
+/* One spelling table serves every operation.  Pairs of a spelling and
+   the name it stands for; each must reach the same package, download
+   and vendor repository as the name itself.  The three used to keep a
+   list each: "code" reached the download but not Microsoft's
+   repository, "docker ce" the package but not Docker's. */
+static const char *const spelling_pairs[][2] =
+{
+  { "VS Code", "visual studio code" },
+  { "code", "visual studio code" },
+  { "Microsoft Visual Studio Code", "visual studio code" },
+  { "chrome browser", "google chrome" },
+  { "Chrome", "google chrome" },
+  { "docker-ce", "docker" },
+  { "docker engine", "docker" },
+  { "brave browser", "brave" },
+  { "Mozilla Firefox", "firefox" },
+  { "python3", "python" },
+  { "java", "openjdk" },
+  { "spotify-client", "spotify" },
+  { "telegram-desktop", "telegram" },
+  { "obs", "obs studio" },
+  { "node js", "node" }
+};
+#define N_SPELLING_PAIRS \
+  ((int)(sizeof (spelling_pairs) / sizeof (spelling_pairs[0])))
+
+static int
+same_string (const char *a, const char *b)
+{
+  if (a == 0 || b == 0)
+    return a == b;
+  return strcmp (a, b) == 0;
+}
+
+static void
+test_spellings (void)
+{
+  int i, k, ok_pkg, ok_dl, ok_repo;
+  char *a, *b, *c;
+
+  ok_pkg = ok_dl = ok_repo = 1;
+  for (i = 0; i < N_SPELLING_PAIRS; i++)
+    {
+      const char *spelt = spelling_pairs[i][0];
+      const char *name = spelling_pairs[i][1];
+
+      for (k = 0; k < N_BACKENDS; k++)
+	{
+	  a = pkg_resolve_name (spelt, backends[k]);
+	  b = pkg_resolve_name (name, backends[k]);
+	  if (same_string (a, b) == 0)
+	    {
+	      ok_pkg = 0;
+	      printf ("      %s / %s on %s: %s vs %s\n", spelt, name,
+		      pkg_backend_name (backends[k]), a ? a : "(none)",
+		      b ? b : "(none)");
+	    }
+	  release (a);
+	  release (b);
+	  a = pkg_repo_setup_cmd (backends[k], spelt);
+	  b = pkg_repo_setup_cmd (backends[k], name);
+	  if (same_string (a, b) == 0)
+	    ok_repo = 0;
+	  release (a);
+	  release (b);
+	}
+      if (same_string (pkg_download_match (spelt),
+		       pkg_download_match (name)) == 0)
+	ok_dl = 0;
+      if (same_string (pkg_repo_vendor (spelt), pkg_repo_vendor (name)) == 0)
+	ok_repo = 0;
+    }
+  CHECK ("spellings: a spelling reaches its software's package everywhere",
+	 ok_pkg);
+  CHECK ("spellings: ... and its download", ok_dl);
+  CHECK ("spellings: ... and its vendor's repository", ok_repo);
+
+  CHECK ("spellings: code reaches Microsoft's repository",
+	 same_string (pkg_repo_vendor ("code"), "Microsoft"));
+  c = pkg_repo_setup_cmd (PKG_DNF, "chrome browser");
+  CHECK ("spellings: chrome browser reaches Google's rpm repository",
+	 has (c, "dl.google.com/linux/chrome/rpm"));
+  release (c);
+
+  /* Arch's own package is "code"; Microsoft's build is in the AUR,
+     which pacman cannot install from, and "code" used to be resolved
+     to it once it became a spelling. */
+  a = pkg_resolve_name ("code", PKG_PACMAN);
+  CHECK ("spellings: code stays code on pacman", same_string (a, "code"));
+  release (a);
+
+  /* A spelling is a name for people: with no package row, what the
+     user typed is the package name, not the table's name for it. */
+  a = pkg_resolve_name ("idea", PKG_APT);
+  CHECK ("spellings: no package row, so the user's own word is used",
+	 same_string (a, "idea"));
+  release (a);
+  CHECK ("spellings: ... while the download still knows it",
+	 same_string (pkg_download_match ("idea"), "intellij idea"));
+
+  /* Notepadqq is an editor of its own, not Notepad++. */
+  CHECK ("spellings: notepadqq is not taken for notepad++",
+	 pkg_download_match ("notepadqq") == 0);
+}
+
+static void
+test_apk_names (void)
+{
+  char *p;
+
+  p = pkg_resolve_name ("build essential", PKG_APK);
+  CHECK ("apk: build essential -> build-base", same_string (p, "build-base"));
+  release (p);
+  p = pkg_resolve_name ("docker", PKG_APK);
+  CHECK ("apk: docker -> docker, not Docker's docker-ce",
+	 same_string (p, "docker"));
+  release (p);
+  p = pkg_resolve_name ("docker compose", PKG_APK);
+  CHECK ("apk: docker compose -> docker-cli-compose",
+	 same_string (p, "docker-cli-compose"));
+  release (p);
+  p = pkg_resolve_name ("google chrome", PKG_APK);
+  CHECK ("apk: chrome is not packaged", p == 0);
+  release (p);
+  p = pkg_resolve_name ("vlc media player", PKG_APK);
+  CHECK ("apk: a name with no apk field takes the generic one",
+	 same_string (p, "vlc"));
+  release (p);
+}
+
+/* The vendor repositories.  The dnf recipes were unreachable until
+   install stopped taking the download everywhere, and every one used
+   dnf config-manager --add-repo, which DNF5 (Fedora's dnf since 41)
+   does not have; Chrome's added no signing key on dnf or zypper. */
+static void
+test_repo_recipes (void)
+{
+  static const char *const vendors[] =
+  {
+    "google chrome", "visual studio code", "docker", "brave"
+  };
+  int i, ok_file, ok_tool;
+  char *c;
+
+  ok_file = ok_tool = 1;
+  for (i = 0; i < (int)(sizeof (vendors) / sizeof (vendors[0])); i++)
+    {
+      c = pkg_repo_setup_cmd (PKG_DNF, vendors[i]);
+      if (!has (c, "/etc/yum.repos.d/"))
+	ok_file = 0;
+      if (c == 0 || has (c, "config-manager"))
+	ok_tool = 0;
+      release (c);
+      c = pkg_repo_setup_cmd (PKG_YUM, vendors[i]);
+      if (!has (c, "/etc/yum.repos.d/"))
+	ok_file = 0;
+      release (c);
+    }
+  CHECK ("recipes: dnf and yum get a repository file in yum.repos.d",
+	 ok_file);
+  CHECK ("recipes: none needs dnf config-manager", ok_tool);
+
+  c = pkg_repo_setup_cmd (PKG_DNF, "google chrome");
+  CHECK ("recipes: chrome on dnf imports Google's key, and checks it",
+	 has (c, "rpm --import https://dl.google.com/linux/linux_signing_key")
+	 && has (c, "gpgcheck=1"));
+  release (c);
+  c = pkg_repo_setup_cmd (PKG_ZYPPER, "chrome");
+  CHECK ("recipes: chrome on zypper imports Google's key",
+	 has (c, "rpm --import https://dl.google.com/linux/linux_signing_key"));
+  release (c);
+  c = pkg_repo_setup_cmd (PKG_PACMAN, "google chrome");
+  CHECK ("recipes: none for pacman", c == 0);
+  release (c);
+}
+
 /* ---------------- download database ---------------- */
 
 static void
@@ -512,6 +688,47 @@ test_tool_present (void)
   rmdir (scratch);
 }
 
+/* A download is used by install only where it can run: Chrome's .deb
+   on apt, a snap where the snap tool is on PATH. */
+static void
+test_download_usable (void)
+{
+  char path[1300];
+  int k, ok;
+
+  CHECK ("usable: chrome's download needs apt",
+	 pkg_download_backend ("chrome") == PKG_APT);
+  ok = 1;
+  for (k = 0; k < N_BACKENDS; k++)
+    if (pkg_download_usable ("google chrome", backends[k])
+	!= (backends[k] == PKG_APT))
+      ok = 0;
+  CHECK ("usable: chrome's .deb on apt only", ok);
+  CHECK ("usable: a snap needs no package manager",
+	 pkg_download_backend ("steam") == PKG_NONE);
+  CHECK ("usable: an unknown name is not",
+	 pkg_download_usable ("certainly not a real program", PKG_APT) == 0);
+
+  if (make_scratch () == 0)
+    {
+      CHECK ("usable: scratch directory", 0);
+      return;
+    }
+  test_path = scratch;
+  CHECK ("usable: no snap tool, no snap",
+	 pkg_download_usable ("steam", PKG_APT) == 0);
+  put_file ("snap", 0755);
+  ok = 1;
+  for (k = 0; k < N_BACKENDS; k++)
+    if (pkg_download_usable ("steam", backends[k]) == 0)
+      ok = 0;
+  CHECK ("usable: with the snap tool, a snap on every system", ok);
+  snprintf (path, sizeof (path), "%s/snap", scratch);
+  unlink (path);
+  rmdir (scratch);
+  test_path = "/usr/bin:/bin";
+}
+
 int
 main (void)
 {
@@ -522,9 +739,13 @@ main (void)
   test_sudo_placement ();
   test_no_markers_left ();
   test_resolution ();
+  test_spellings ();
+  test_apk_names ();
+  test_repo_recipes ();
   test_download_db ();
   test_download_chrome ();
   test_tool_present ();
+  test_download_usable ();
 
   CHECK ("memory: every string handed over was released, none leaked",
 	 live_blocks == 0);

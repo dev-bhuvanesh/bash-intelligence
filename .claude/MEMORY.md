@@ -313,6 +313,28 @@ functions and 50 aliases: 0.41 -> 0.48 ms median; nothing per keystroke.
 The same change put the engine glue under `HAVE_SUGG_ENGINE` (3.5 in
 `.claude/CLAUDE.md`), because the engine needs readline internals.
 
+**D19. `pkg` has one table of spellings, and a download is taken only
+where it can run.** *(2026-12-15)* The package names, the vendor
+repositories and the download database each kept their own spellings
+(duplicate rows, a hard-coded `repo_canonical_name()`, a `|`-separated
+column), and they had drifted: "code" reached the VS Code snap but not
+Microsoft's repository. `pkg_spellings[]` now maps every spelling to the
+one name all three tables are keyed by; a spelling is a name for
+people, so software with no package row still resolves to what the user
+typed. Install preferred the download everywhere, which made every
+dnf and zypper repository recipe unreachable: Fedora was offered
+Chrome's `.deb`, a system without snapd a snap. `pkg_download_usable()`
+now limits a row to the package manager it needs (`only`) and a snap to
+where `snap` is on `PATH`. Once reachable, the dnf recipes turned out
+broken: `dnf config-manager --add-repo` is gone in DNF5 (Fedora 41+),
+and Chrome's added no key. They now import the key and write the
+`.repo` file, as Microsoft documents for VS Code. Two data corrections
+rode along: on pacman VS Code is `code` (Arch's own build; the AUR name
+was never installable by pacman), and "notepadqq", a different editor,
+no longer installs Notepad++. apk gained a column, filled only where
+Alpine's name is certain (`build-base`, `docker`, `docker-cli-compose`)
+or the software is certainly not packaged there.
+
 ---
 
 ## X — Documentation status

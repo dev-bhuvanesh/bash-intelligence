@@ -55,17 +55,31 @@ def check(name, ok, detail=""):
 
 
 # Each stand-in logs "name args..." and exits with the status given.
-# snap list and dpkg-query report "not installed"; apt-cache show
-# reports "available"; everything else succeeds.
+# snap list, dpkg-query and rpm -q report "not installed"; apt-cache
+# show and dnf info report "available", except for the packages named
+# in $PKG_TEST_UNAVAILABLE; everything else succeeds.
+UNAVAILABLE = ('case " $PKG_TEST_UNAVAILABLE " in *" $2 "*) exit 1;; '
+               'esac')
 STANDINS = {
     "apt-get": 'exit 0',
-    "apt-cache": 'case "$1" in policy) echo "  Installed: (none)";; esac\n'
-                 'exit 0',
+    "apt-cache": 'case "$1" in\n'
+                 'policy) echo "  Installed: (none)";;\n'
+                 'show) %s;;\n'
+                 'esac\nexit 0' % UNAVAILABLE,
     "dpkg-query": 'exit 1',
     "dpkg": 'echo amd64; exit 0',
     "snap": 'case "$1" in list) exit 1;; esac\nexit 0',
     "wget": 'exit 0',
     # Only used when the suite runs as a normal user.
+    "sudo": 'exec "$@"',
+}
+
+# The same system without snapd, and a dnf system: install chooses
+# between a download and the vendor's repository by what can run.
+NO_SNAP = dict((k, v) for k, v in STANDINS.items() if k != "snap")
+DNF_STANDINS = {
+    "dnf": 'case "$1" in info) %s;; esac\nexit 0' % UNAVAILABLE,
+    "rpm": 'exit 1',
     "sudo": 'exec "$@"',
 }
 
@@ -79,18 +93,12 @@ class Sandbox:
         self.home = os.path.join(self.root, "home")
         self.log = os.path.join(self.root, "calls.log")
         self.errlog = os.path.join(self.root, "err.log")
-        os.mkdir(self.bin)
         os.mkdir(self.home)
-        for name, body in STANDINS.items():
-            path = os.path.join(self.bin, name)
-            with open(path, "w") as f:
-                f.write('#!/bin/sh\necho "%s $*" >> "$PKG_TEST_LOG"\n%s\n'
-                        % (name, body))
-            os.chmod(path, 0o755)
-        for tool in REAL_TOOLS:
-            real = shutil.which(tool)
-            if real:
-                os.symlink(real, os.path.join(self.bin, tool))
+        self.make_bin(self.bin, STANDINS)
+        self.bin_nosnap = os.path.join(self.root, "bin-nosnap")
+        self.make_bin(self.bin_nosnap, NO_SNAP)
+        self.bin_dnf = os.path.join(self.root, "bin-dnf")
+        self.make_bin(self.bin_dnf, DNF_STANDINS)
         ext = os.path.join(self.root, "ext")
         os.mkdir(ext)
         with open(os.path.join(ext, "pkg"), "w") as f:
@@ -98,6 +106,20 @@ class Sandbox:
         os.chmod(os.path.join(ext, "pkg"), 0o755)
         self.ext_path = ext + ":" + self.bin
         self.shell = None
+
+    @staticmethod
+    def make_bin(directory, standins):
+        os.mkdir(directory)
+        for name, body in standins.items():
+            path = os.path.join(directory, name)
+            with open(path, "w") as f:
+                f.write('#!/bin/sh\necho "%s $*" >> "$PKG_TEST_LOG"\n%s\n'
+                        % (name, body))
+            os.chmod(path, 0o755)
+        for tool in REAL_TOOLS:
+            real = shutil.which(tool)
+            if real:
+                os.symlink(real, os.path.join(directory, tool))
 
     def reset(self):
         for p in (self.log, self.errlog):
@@ -388,6 +410,73 @@ def test_runs_what_it_shows(sb):
           "rc=%d calls=%r\nstderr=%s" % (rc, calls, err))
 
 
+def shown_command(out):
+    """The command pkg showed at its confirmation prompt, or ""."""
+    for line in out.split("\n"):
+        if line.strip().startswith("command: "):
+            return line.strip()[len("command: "):]
+    return ""
+
+
+def test_vendor_fallbacks(sb):
+    # Software missing from the configured repositories is installed
+    # the vendor's way: a download where it can run here, the vendor's
+    # repository elsewhere.  The download used to be taken everywhere,
+    # so the dnf and zypper repository recipes were never reached.
+    # No -y and no terminal: pkg shows the command and runs nothing.
+    def attempt(path, missing, line):
+        rc, out, err = sb.run("PATH=%s; export PKG_TEST_UNAVAILABLE=%s; %s"
+                              % (path, missing, line))
+        calls = sb.calls()
+        ran = [c for c in calls if " install" in c or "add-repo" in c]
+        return rc, out, err, shown_command(out), ran
+
+    rc, out, err, cmd, ran = attempt(sb.bin, "docker-ce",
+                                     "pkg install docker")
+    check("fallback: with snapd, a missing package comes from its snap",
+          cmd.endswith("snap install docker") and not ran,
+          "cmd=%r ran=%r\nstdout=%s" % (cmd, ran, out))
+
+    rc, out, err, cmd, ran = attempt(sb.bin_nosnap, "docker-ce",
+                                     "pkg install docker")
+    check("fallback: without snapd, the vendor's repository instead",
+          "download.docker.com" in cmd
+          and cmd.endswith("apt-get install 'docker-ce'")
+          and "snap" not in cmd and not ran,
+          "cmd=%r ran=%r\nstdout=%s" % (cmd, ran, out))
+    check("fallback: ... and it says a repository is being added",
+          "adds the official Docker repository" in out, out)
+
+    rc, out, err, cmd, ran = attempt(sb.bin_nosnap, "google-chrome-stable",
+                                     "pkg install google chrome")
+    check("fallback: chrome's .deb on apt, which needs no snapd",
+          "google-chrome.deb" in cmd and not ran,
+          "cmd=%r ran=%r\nstdout=%s" % (cmd, ran, out))
+
+    rc, out, err, cmd, ran = attempt(sb.bin_dnf, "google-chrome-stable",
+                                     "pkg install google chrome")
+    check("fallback: on dnf, Google's rpm repository, not the .deb",
+          "dl.google.com/linux/chrome/rpm" in cmd
+          and cmd.endswith("dnf install 'google-chrome-stable'")
+          and ".deb" not in cmd and not ran,
+          "cmd=%r ran=%r\nstdout=%s" % (cmd, ran, out))
+
+    rc, out, err, cmd, ran = attempt(sb.bin_nosnap, "spotify-client",
+                                     "pkg install spotify")
+    check("fallback: a snap-only download without snapd says what to do",
+          rc != 0 and not cmd and "install snapd" in out
+          and "pkg download spotify" in out,
+          "rc=%d cmd=%r\nstdout=%s" % (rc, cmd, out))
+
+    for line in ("pkg download google chrome", "pkg -n download chrome"):
+        rc, out, err = sb.run("PATH=%s; %s" % (sb.bin_dnf, line))
+        calls = sb.calls()
+        check("download: %s on dnf stops, and runs nothing" % line,
+              rc != 0 and not calls and "package for apt" in out
+              and "pkg install" in out,
+              "rc=%d calls=%r\nstdout=%s" % (rc, calls, out))
+
+
 def test_exists_only_at_the_prompt(sb):
     # A builtin in the static table existed in every shell: it shadowed
     # a pkg command on PATH in scripts and was listed by enable, compgen
@@ -476,6 +565,7 @@ def main():
         test_no_terminal_needs_yes(sb)
         test_yes_reaches_package_manager(sb)
         test_runs_what_it_shows(sb)
+        test_vendor_fallbacks(sb)
     finally:
         sb.cleanup()
     print("\n%d passed, %d failed" % (PASS, FAIL))

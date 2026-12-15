@@ -50,13 +50,18 @@ extern const char *pkg_distro_id (void);
 
 /* Resolve a name the user typed ("visual studio code") to the package
    name for backend B ("code").  Matching ignores case, leading and
-   trailing blanks, runs of blanks, and '-' versus ' '.  When the name
-   is not in the table it is returned unchanged (lowercased and
-   blank-collapsed), so real package names always work.  The returned
-   string is malloc'd and owned by the caller. */
+   trailing blanks, runs of blanks, and '-' versus ' ', and accepts
+   every spelling in the one table of spellings that the package
+   names, the vendor repositories and the download database share
+   ("vscode", "VS Code").  When the name is not in the table it is
+   returned unchanged (lowercased, blank runs turned into one '-'), so
+   real package names always work.  NULL when the table knows the
+   software is not packaged for B.  The returned string is malloc'd and
+   owned by the caller. */
 extern char *pkg_resolve_name (const char *user_name, pkg_backend_t b);
 
-/* Non-zero when USER_NAME matched an entry in the built-in table. */
+/* Non-zero when USER_NAME, or a spelling of it, has a row in the
+   built-in table of package names. */
 extern int pkg_name_is_known (const char *user_name);
 
 /* Whether the commands built from here on pass the package manager's
@@ -93,9 +98,9 @@ extern char *pkg_repo_setup_cmd (pkg_backend_t b, const char *user_name);
 extern const char *pkg_repo_vendor (const char *user_name);
 
 /* The curated download database: the official installation commands
-   for a piece of software, in the order they must run.  Matching
-   ignores case, extra blanks, hyphens and underscores, and accepts
-   the usual aliases ("vscode", "VS Code", "visual studio code").
+   for a piece of software, in the order they must run.  Matching is
+   pkg_resolve_name's: case, extra blanks, hyphens and underscores are
+   ignored, and every spelling in the shared table is accepted.
    Stores malloc'd commands in OUT, which the caller frees, and returns
    how many were stored, or 0 when the name is not in the database.
    Nothing is executed here. */
@@ -130,6 +135,18 @@ extern char *pkg_download_joined_cmd (const char *user_name);
 /* The canonical database name matched by pkg_download_cmds, for
    messages, or NULL when there was no match. */
 extern const char *pkg_download_match (const char *user_name);
+
+/* The one package manager a download-database entry's commands need
+   (PKG_APT for Chrome's .deb), or PKG_NONE when they need none or
+   the name is not in the database. */
+extern pkg_backend_t pkg_download_backend (const char *user_name);
+
+/* Non-zero when a download-database entry can run on a system whose
+   package manager is B: one tied to a package manager only on that
+   one, a snap only where the snap tool is on $PATH.  Zero when the
+   name is not in the database.  install uses this to choose between
+   the download and the vendor's repository. */
+extern int pkg_download_usable (const char *user_name, pkg_backend_t b);
 
 /* Non-zero when TOOL is an executable in $PATH; exported so the
    builtin can warn when a command needs snap and snap is absent. */
