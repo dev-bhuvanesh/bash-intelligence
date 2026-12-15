@@ -531,6 +531,27 @@ test_ranking (void)
 	 strcmp (v[2], "git-shell") == 0 && strcmp (v[3], "gio") == 0);
 }
 
+/* A directory and a command that share a name are counted apart: "cd
+   build" used to rank a command called build, and running build used to
+   reorder the directory list. */
+static void
+test_ranking_dirs (void)
+{
+  unsigned int f, tk, df, dtk;
+
+  sugg_rank_note_dir ("zzns");
+  sugg_rank_note_dir ("zzns");
+  sugg_rank_note_use ("zzns");
+  sugg_rank_stats ("zzns", &f, &tk);
+  sugg_rank_dir_stats ("zzns", &df, &dtk);
+  CHECK ("ranking: a directory's uses are not a command's",
+	 f == 1 && df == 2 && dtk < tk);
+  sugg_rank_dir_stats ("zznever", &df, &dtk);
+  CHECK ("ranking: an unknown directory has no uses", df == 0 && dtk == 0);
+  CHECK ("ranking: a directory is never offered as a history line",
+	 sugg_rank_line_uses ("zzns") == 0);
+}
+
 /* A long-lived shell runs thousands of distinct lines; the session table
    must stay bounded, and what it forgets first is what matters least. */
 static void
@@ -1049,6 +1070,70 @@ cmp_word (const void *a, const void *b)
   return strcmp ((const char *) a, (const char *) b);
 }
 
+/* The value of a shell word, quoting removed. */
+static void
+test_word_value (void)
+{
+  static const struct
+  {
+    const char *line;
+    int p, partial;
+    const char *want;		/* 0: the value is not known */
+    int next;
+  }
+  cases[] =
+  {
+    { "cd src", 3, 0, "src", 6 },
+    { "cd src;make", 3, 0, "src", 6 },
+    { "cd 'my dir' x", 3, 0, "my dir", 11 },
+    { "cd \"my dir\"/sub", 3, 0, "my dir/sub", 15 },
+    { "cd my\\ dir", 3, 0, "my dir", 10 },
+    { "cd \"a\\\"b\"", 3, 0, "a\"b", 9 },
+    { "cd \"a\\b\"", 3, 0, "a\\b", 8 },
+    { "cd 'a\\b'", 3, 0, "a\\b", 8 },
+    { "cd ~/src", 3, 0, "~/src", 8 },
+    { "cd $HOME/src", 3, 0, 0, 12 },
+    { "cd \"$HOME\"", 3, 0, 0, 10 },
+    { "cd '$HOME'", 3, 0, "$HOME", 10 },
+    { "cd src*", 3, 0, 0, 7 },
+    { "cd 's*'", 3, 0, "s*", 7 },
+    { "cd $(pwd)/x y", 3, 0, 0, 11 },
+    { "cd \"my d", 3, 0, 0, 8 },
+    { "cd \"my d", 3, 1, "my d", 8 },
+    { "cd 'x", 3, 1, "x", 5 },
+    { "cd ;", 3, 0, "", 3 },
+    { "cd ", 3, 0, "", 3 },
+  };
+  char out[64];
+  int i, n, next, ok;
+
+  ok = 1;
+  for (i = 0; i < (int)(sizeof (cases) / sizeof (cases[0])); i++)
+    {
+      n = sugg_word_value (cases[i].line, (int) strlen (cases[i].line),
+			   cases[i].p, cases[i].partial, out, (int) sizeof (out),
+			   &next);
+      if (cases[i].want ? (n != (int) strlen (cases[i].want)
+			   || strcmp (out, cases[i].want) != 0)
+			: n != -1)
+	{
+	  printf ("      word_value (%s) = %d '%s'\n", cases[i].line, n,
+		  n >= 0 ? out : "");
+	  ok = 0;
+	}
+      if (next != cases[i].next)
+	{
+	  printf ("      word_value (%s): next %d, not %d\n", cases[i].line,
+		  next, cases[i].next);
+	  ok = 0;
+	}
+    }
+  CHECK ("word value: quotes and escapes removed as the shell would", ok);
+  CHECK ("word value: a value too big for the buffer is not known",
+	 sugg_word_value ("cd abcdef", 9, 3, 0, out, 4, &next) == -1
+	 && sugg_word_value ("cd abc", 6, 3, 0, out, 4, &next) == 3);
+}
+
 static void
 test_command_words (void)
 {
@@ -1173,12 +1258,14 @@ main (void)
   test_lru ();
   test_fileicons ();
   test_ranking ();
+  test_ranking_dirs ();
   test_ranking_bounded ();
   test_fuzzy_distance ();
   test_fuzzy_lookup ();
   test_descriptions ();
   test_context ();
   test_command_words ();
+  test_word_value ();
   bench_50k ();
   bench_descriptions ();
   bench_context ();

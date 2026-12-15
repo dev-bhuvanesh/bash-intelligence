@@ -265,8 +265,12 @@ suites.
 * **Ranking** — exact prefix, then session frequency, then recency, then
   a curated global popularity tier, then alphabetical. Every command a
   kept line runs counts as a use — `sudo`, `apt` and `grep` in
-  `sudo apt update | grep x` — as does the directory given to a command
-  declaring `SUGG_ARG_DIR`.
+  `sudo apt update | grep x` — once, when the line runs: accepting a
+  suggestion counts nothing. The directory given to a command declaring
+  `SUGG_ARG_DIR` counts too, read as the shell reads the word
+  (`cd 'my dir'` credits `my dir`, `cd -P x` credits `x`), but in a
+  namespace of its own: a directory and a command that share a name
+  never rank each other.
 * **Plain-text popup** — the popup draws **no icons**; directories are
   marked by a trailing `/` and a text label.
 * **Scrolling with a scrollbar** — at most `SUGG_POPUP_VISIBLE` (8) rows

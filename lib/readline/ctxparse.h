@@ -67,4 +67,20 @@ typedef void sugg_cmdword_fn (const char *word, int len, void *arg);
 extern int sugg_command_words (const char *line, int end,
 			       sugg_cmdword_fn *fn, void *arg);
 
+/* Copy the value of the shell word that starts at P in LINE[0..END)
+   into OUT, OUTSIZE bytes with the terminating NUL, quoting removed:
+   'single' and "double" quotes and backslash escapes, as the shell
+   would remove them.  *NEXT, when NEXT is set, is where the word ends
+   (an unquoted blank or metacharacter, or END).
+
+   Returns the value's length, or -1 when the value is not known from
+   the text alone - the word holds an expansion ($, `) or an unquoted
+   pattern character (*, ?, [) - or it does not fit in OUT.  An open
+   quote or a trailing backslash is -1 too, unless PARTIAL is set: then
+   the word is one still being typed, and runs to END.  A leading ~ is
+   left as it is; what it stands for is the caller's business.  Like
+   the rest of this file, it never allocates. */
+extern int sugg_word_value (const char *line, int end, int p, int partial,
+			    char *out, int outsize, int *next);
+
 #endif /* _SUGG_CTXPARSE_H_ */

@@ -492,3 +492,84 @@ sugg_command_words (const char *line, int end, sugg_cmdword_fn *fn,
   (void) scan_commands (line, end, end, visit_words, (void *) &w);
   return w.count;
 }
+
+static int
+put_byte (char *out, int outsize, int *n, int c)
+{
+  if (*n + 1 >= outsize)
+    return 0;
+  out[(*n)++] = (char) c;
+  return 1;
+}
+
+/* Public: the value of the shell word at P, its quoting removed. */
+int
+sugg_word_value (const char *line, int end, int p, int partial,
+		 char *out, int outsize, int *next)
+{
+  int e, n, c, known, closed;
+
+  e = word_end (line, end, p);
+  if (next)
+    *next = e;
+  if (outsize < 1)
+    return -1;
+  n = 0;
+  known = 1;
+  while (p < e && known)
+    {
+      c = (unsigned char) line[p];
+      if (c == '\\')
+	{
+	  if (p + 1 >= e)
+	    {
+	      known = partial;	/* a line continued past END */
+	      p++;
+	      continue;
+	    }
+	  c = (unsigned char) line[p + 1];
+	  p += 2;
+	  if (c != '\n')
+	    known = put_byte (out, outsize, &n, c);
+	  continue;
+	}
+      if (c == '\'' || c == '"')
+	{
+	  int q = c;
+
+	  closed = 0;
+	  for (p++; p < e && known; p++)
+	    {
+	      c = (unsigned char) line[p];
+	      if (c == q)
+		{
+		  closed = 1;
+		  p++;
+		  break;
+		}
+	      if (q == '"' && (c == '$' || c == '`'))
+		known = 0;
+	      else if (q == '"' && c == '\\' && p + 1 < e &&
+		       strchr ("$`\"\\\n", line[p + 1]))
+		{
+		  c = (unsigned char) line[++p];
+		  if (c != '\n')
+		    known = put_byte (out, outsize, &n, c);
+		}
+	      else
+		known = put_byte (out, outsize, &n, c);
+	    }
+	  if (closed == 0 && partial == 0)
+	    known = 0;
+	  continue;
+	}
+      /* Only the shell knows what an expansion or a pattern stands for. */
+      if (c == '$' || c == '`' || c == '*' || c == '?' || c == '[')
+	known = 0;
+      else
+	known = put_byte (out, outsize, &n, c);
+      p++;
+    }
+  out[n] = '\0';
+  return known ? n : -1;
+}

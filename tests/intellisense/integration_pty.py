@@ -256,7 +256,7 @@ def main():
     os.makedirs(BIN, exist_ok=True)
     for nm in ("zzdeb_alpha", "zzdeb_beta", "ecaa_zz", "ecbb_zz",
                "zzq&x", "zzrk_alpha", "zzrk_beta", "zzhr", "zzhr_a",
-               "zzhr_b"):
+               "zzhr_b", "zzdc_a", "zzdc_b", "zzns_a", "zzns_b"):
         make_cmd(nm)
 
     T = path("is_test")
@@ -1437,6 +1437,58 @@ def main():
     t.send(b"zzh", settle=0.8)
     check("recall: an emptied line gets suggestions again",
           edit_line(t) == "$ zzh" and shaded_rows(t), t)
+    t.send(b"\x15", settle=0.4)
+    t.close()
+
+    # ---- 42. a use counts once; a directory is not a command ------
+    # Accepting a suggestion counted a use and running the line counted
+    # it again, so zzdc_b, picked and run twice, outranked zzdc_a, typed
+    # and run three times.  A directory given to cd shared its counters
+    # with a command of the same name.  And the directory was read up to
+    # the next blank, quotes and all, so "cd 'my dir'" credited "'my".
+    def names_in(t):
+        return [r.split()[0] for r in popup_text(t).split("\n") if r.split()]
+
+    t = new_shell(env={"HISTFILE": ""})
+    for _ in range(2):
+        type_until_popup(t, b"zzdc_b")
+        t.send(b"\x1b[B", settle=0.4)        # highlight zzdc_b
+        t.send(b"\r", settle=0.4)            # accept it
+        t.send(b"\r", settle=0.5)            # run it
+    for _ in range(3):
+        t.send(b"zzdc_a\r", settle=0.5)
+    type_until_popup(t, b"zzdc_")
+    check("ranking: a suggestion accepted and then run is one use",
+          names_in(t)[:2] == ["zzdc_a", "zzdc_b"], t)
+    t.send(b"\x15", settle=0.4)
+
+    R = path("rankdirs")
+    for d in ("alpha", "my dir", "zzns_b"):
+        os.makedirs(os.path.join(R, d), exist_ok=True)
+    cd(t, R)
+    for _ in range(3):
+        t.send(b"cd zzns_b && cd ..\r", settle=0.5)
+    type_until_popup(t, b"zzns_")
+    check("ranking: 'cd DIR' does not rank a command called DIR",
+          names_in(t)[:2] == ["zzns_a", "zzns_b"], t)
+    t.send(b"\x15", settle=0.4)
+    for _ in range(4):
+        t.send(b"cd 'my dir' && cd ..\r", settle=0.5)
+    for _ in range(5):
+        t.send(b"zzns_b\r", settle=0.5)
+    type_until_popup(t, b"cd ")
+    p = popup_text(t)
+    check("ranking: a quoted directory is credited, unquoted",
+          0 <= p.find("my dir") < p.find("zzns_b") < p.find("alpha"), t)
+    check("ranking: running a command does not rank a directory",
+          p.find("my dir") < p.find("zzns_b"), t)
+    t.send(b"\x15", settle=0.4)
+    for _ in range(5):
+        t.send(b"cd -P alpha && cd ..\r", settle=0.5)
+    type_until_popup(t, b"cd ")
+    p = popup_text(t)
+    check("ranking: options before the directory are passed over",
+          0 <= p.find("alpha") < p.find("my dir"), t)
     t.send(b"\x15", settle=0.4)
     t.close()
 

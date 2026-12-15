@@ -30,6 +30,13 @@ extern void sugg_rank_note_use (const char *name);
 extern void sugg_rank_stats (const char *name, unsigned int *freq,
 			     unsigned int *tick);
 
+/* The same for a directory, by its basename: the one given to a command
+   that takes a directory (cd DIR), counted apart from command names so
+   a directory and a command that share a name never rank each other. */
+extern void sugg_rank_note_dir (const char *name);
+extern void sugg_rank_dir_stats (const char *name, unsigned int *freq,
+				 unsigned int *tick);
+
 /* Record one execution of a complete command LINE, and report how
    many times it has been executed this session.  Kept separate from
    the command-name counters above, and independent of the history

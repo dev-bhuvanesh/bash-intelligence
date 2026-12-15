@@ -792,8 +792,8 @@ cd_item_cmp (const void *va, const void *vb)
   if (ha != hb)
     return ha - hb;
 
-  sugg_rank_stats (a->text, &fa, &ta);
-  sugg_rank_stats (b->text, &fb, &tb);
+  sugg_rank_dir_stats (a->text, &fa, &ta);
+  sugg_rank_dir_stats (b->text, &fb, &tb);
   if (fa != fb)
     return (fb > fa) ? 1 : -1;
   if (ta != tb)
@@ -1255,56 +1255,64 @@ blocked_state_p (void)
 /*			   Line lifecycle			    */
 /* ---------------------------------------------------------------- */
 
-/* Record a use of NAME.  The result cache holds command lists already
-   ranked, so it is emptied: otherwise a prefix typed earlier in the
-   session kept its old order however often a command was used since. */
-static void
-note_use (const char *name)
-{
-  sugg_rank_note_use (name);
-  sugg_lru_flush ();
-}
-
 /* Record W, LEN bytes of a kept line that stood in command position.
    For a command that takes a directory ("cd DIR", "pushd DIR"), also
-   the basename of DIR, so the directory popup can float the directories
-   used most; the argument ends at a blank or at the shell operator that
-   ends the command, so "cd src;make" records "src", not "src;make". */
+   the directory, by its basename, so the directory popup can float the
+   directories used most.  The argument is read as the shell reads a
+   word - quotes removed, ending at a blank or at the operator that ends
+   the command - so "cd 'my dir'" records "my dir" and "cd src;make"
+   records "src".  Options before it are passed over; an argument whose
+   value only the shell knows ($HOME, a pattern) records nothing. */
 static void
 note_command_word (const char *w, int len, void *arg)
 {
-  const char *as, *ae, *bs;
+  const char *line;
   char word[256];
-  size_t wl;
+  int p, end, next, n;
 
-  (void) arg;
+  line = (const char *)arg;
   if (len <= 0 || len >= (int) sizeof (word))
     return;
   memcpy (word, w, (size_t) len);
   word[len] = '\0';
-  note_use (word);
+  sugg_rank_note_use (word);
 
   if (sugg_arg_type (word) != SUGG_ARG_DIR)
     return;
-  as = w + len;
-  while (whitespace (*as))
-    as++;
-  if (*as == '#')		/* "cd # back home" */
+  end = (int) strlen (line);
+  p = (int)(w - line) + len;
+  for (;;)
+    {
+      while (p < end && whitespace (line[p]))
+	p++;
+      if (p >= end || line[p] == '#')	/* "cd # back home" */
+	return;
+      n = sugg_word_value (line, end, p, 0, word, (int) sizeof (word),
+			   &next);
+      if (n < 0)
+	return;
+      if (word[0] != '-' || n == 1)	/* "cd -" is the old directory */
+	break;
+      p = next;
+      if (strcmp (word, "--") == 0)
+	{
+	  while (p < end && whitespace (line[p]))
+	    p++;
+	  n = sugg_word_value (line, end, p, 0, word, (int) sizeof (word),
+			       &next);
+	  if (n < 0)
+	    return;
+	  break;
+	}
+    }
+  while (n > 0 && word[n - 1] == '/')
+    word[--n] = '\0';
+  for (p = n; p > 0 && word[p - 1] != '/'; p--)
+    ;
+  if (p == n || strcmp (word + p, "-") == 0 || strcmp (word + p, ".") == 0 ||
+      strcmp (word + p, "..") == 0)
     return;
-  ae = as;
-  while (*ae && whitespace (*ae) == 0 && strchr ("|;&<>()\n", *ae) == 0)
-    ae++;
-  while (ae > as && ae[-1] == '/')
-    ae--;
-  bs = ae;
-  while (bs > as && bs[-1] != '/')
-    bs--;
-  wl = (size_t)(ae - bs);
-  if (wl == 0 || wl >= sizeof (word))
-    return;
-  memcpy (word, bs, wl);
-  word[wl] = '\0';
-  note_use (word);
+  sugg_rank_note_dir (word + p);
 }
 
 /* Record LINE, a command line the shell has put in its history list,
@@ -1313,7 +1321,14 @@ note_command_word (const char *w, int len, void *arg)
    "sudo apt update | grep -c x" is a use of sudo, apt and grep, where
    only the first word used to count.  Session-only and RAM-only.  A
    line too long for a popup row is not worth offering back, and is
-   never stored cut short. */
+   never stored cut short.
+
+   This is the one place a use is counted.  Accepting a suggestion
+   counted it as well, so a command picked from the popup and then run
+   scored two uses, and one picked and then abandoned scored one; and
+   the result cache, which holds command lists already ranked, is
+   emptied here so a prefix typed earlier in the session does not keep
+   its old order. */
 static void
 note_command_line (const char *line)
 {
@@ -1324,7 +1339,8 @@ note_command_line (const char *line)
     sugg_rank_note_line (line);
   if (len < (size_t) INT_MAX)
     (void) sugg_command_words (line, (int) len, note_command_word,
-			       (void *) 0);
+			       (void *) line);
+  sugg_lru_flush ();
 }
 
 /* The command the last key wrapper ran on the user's behalf.  Readline
@@ -1918,33 +1934,11 @@ accept_selection (void)
      whole edit line, not just the word being completed. */
   if (it->icon == SUGG_ICON_HIST)
     {
-      const char *w, *e;
-
       rl_begin_undo_group ();
       rl_delete_text (0, rl_end);
       rl_point = 0;
       rl_insert_text (it->text);
       rl_end_undo_group ();
-
-      /* Record the line's command word for the frequency ranking. */
-      w = it->text;
-      while (*w == ' ' || *w == '\t')
-	w++;
-      e = w;
-      while (*e && *e != ' ' && *e != '\t')
-	e++;
-      if (e > w)
-	{
-	  char sword[256];
-	  size_t wl = (size_t)(e - w);
-
-	  if (wl < sizeof (sword))
-	    {
-	      memcpy (sword, w, wl);
-	      sword[wl] = '\0';
-	      note_use (sword);
-	    }
-	}
 
       pending_suppress = 1;
       return;
@@ -1966,8 +1960,6 @@ accept_selection (void)
   rl_point = region_start;
   rl_insert_text (ins);
   rl_end_undo_group ();
-
-  note_use (it->text);
   xfree (ins);
 
   if (cur_mode == SUGG_MODE_CD)

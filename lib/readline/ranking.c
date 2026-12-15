@@ -37,8 +37,9 @@
 #include "ranking.h"
 #include "descriptions.h"
 
-/* Open-addressed hash table mapping command/directory name to its use
-   statistics, and whole command lines to theirs (see line_key). */
+/* Open-addressed hash table mapping a command name to its use
+   statistics, and a directory or a whole command line to theirs (see
+   ns_key). */
 typedef struct rank_ent
 {
   char *name;			/* NULL means empty slot */
@@ -215,9 +216,27 @@ sugg_rank_stats (const char *name, unsigned int *freq, unsigned int *tick)
   *tick = e ? e->tick : 0;
 }
 
-/* Whole-line counters live in the same table under a key that can
-   never collide with a command name (command names never contain a
-   control character). */
+/* Whole lines and directories have counters of their own in the same
+   table, under a key that starts with a control character, which a
+   command name never does.  Directories once shared the command names'
+   counters: three "cd build" made a command called build rank as if it
+   had been run three times, and running build reordered the directory
+   list. */
+#define RANK_NS_LINE	'\001'
+#define RANK_NS_DIR	'\002'
+
+static char *
+ns_key (int ns, const char *s, size_t l, char *buf, size_t bufsize)
+{
+  if (l == 0 || l + 2 > bufsize)
+    return 0;
+  buf[0] = (char) ns;
+  memcpy (buf + 1, s, l);
+  buf[l + 1] = '\0';
+  return buf;
+}
+
+/* A line's key ignores the blanks around it. */
 static char *
 line_key (const char *line, char *buf, size_t bufsize)
 {
@@ -228,12 +247,38 @@ line_key (const char *line, char *buf, size_t bufsize)
   l = strlen (line);
   while (l > 0 && (line[l - 1] == ' ' || line[l - 1] == '\t'))
     l--;
-  if (l == 0 || l + 2 > bufsize)
-    return 0;
-  buf[0] = '\001';
-  memcpy (buf + 1, line, l);
-  buf[l + 1] = '\0';
-  return buf;
+  return ns_key (RANK_NS_LINE, line, l, buf, bufsize);
+}
+
+/* Public: record one use of directory NAME. */
+void
+sugg_rank_note_dir (const char *name)
+{
+  char buf[1024], *k;
+  rank_ent_t *e;
+
+  k = name ? ns_key (RANK_NS_DIR, name, strlen (name), buf, sizeof (buf))
+	   : 0;
+  if (k == 0)
+    return;
+  e = rank_find (k, 1);
+  e->freq++;
+  e->tick = ++rank_clock;
+}
+
+/* Public: fetch directory NAME's use statistics (0/0 when unknown). */
+void
+sugg_rank_dir_stats (const char *name, unsigned int *freq,
+		     unsigned int *tick)
+{
+  char buf[1024], *k;
+  rank_ent_t *e;
+
+  k = name ? ns_key (RANK_NS_DIR, name, strlen (name), buf, sizeof (buf))
+	   : 0;
+  e = k ? rank_find (k, 0) : 0;
+  *freq = e ? e->freq : 0;
+  *tick = e ? e->tick : 0;
 }
 
 /* Public: record one execution of LINE. */
@@ -309,7 +354,7 @@ sugg_rank_lines (const char *prefix, int plen, unsigned int min_uses,
     {
       const char *t;
 
-      if (rank_tab[i].name == 0 || rank_tab[i].name[0] != '\001')
+      if (rank_tab[i].name == 0 || rank_tab[i].name[0] != RANK_NS_LINE)
 	continue;			/* not a whole-line entry */
       if (rank_tab[i].freq <= min_uses)
 	continue;

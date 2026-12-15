@@ -313,7 +313,7 @@ key press
 | `popup.c/.h` | 1356+75 | renderer: plain VT100/ECMA-48, one `write(2)` per frame, no terminal queries, layout, scrollbar, escaping of displayed names |
 | `matcher.c/.h` | 577+66 | trie over `$PATH` plus registered builtins/keywords; rebuilt when `$PATH` or one of its directories changes |
 | `ctxparse.c/.h` | 494+70 | which simple command the cursor is in, and every command word of a kept line for ranking; pure, no allocation |
-| `ranking.c/.h` | 405+66 | per-session frequency/recency, RAM only, bounded at 4,096 entries |
+| `ranking.c/.h` | 405+66 | per-session frequency/recency, RAM only, bounded at 4,096 entries; commands, directories and whole lines counted apart |
 | `cache.c/.h` | 374+60 | directory cache keyed by device and inode + generation-checked result LRU |
 | `fuzzy.c/.h` | 372+48 | optimal string alignment (Levenshtein + transposition), fallback tier only |
 | `fileicons.c/.h` | 228+39 | extension/filename → icon class for file suggestions; whether a mount point holds removable media |
