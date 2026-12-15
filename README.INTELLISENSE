@@ -284,6 +284,10 @@ keystroke.  All are under lib/readline/, isolated from existing code:
                    distance with early cutoff, scored against
                    popularity.  Runs only when few exact matches were
                    found and the typed word is not itself a command.
+  sugghash.c/.h    the one string hash (FNV-1a) of the engine and its
+                   data layer.  The persistent cache's checksum is
+                   this function, so there is one copy, pinned by
+                   known answers in the unit tests.
   descriptions.c/.h  the curated data: 2,256 command descriptions,
                    90 tool-family fallback patterns, a popularity tier
                    table, and flag/subcommand tables for 28 commands.
@@ -481,7 +485,8 @@ is non-zero if anything failed.  It needs a built ./bash and python3.
 
   * unit_bench.c        unit tests plus benchmarks for the matcher,
                         directory cache and stamps, LRU cache, ranking,
-                        fuzzy, description and context modules
+                        fuzzy, hash, description and context modules
+                        and the providers
   * integration_pty.py  end-to-end tests driving the built bash on a
                         pseudo-terminal, with a small screen model
                         (vtscreen.py): menu contents, filtering, the
@@ -505,6 +510,9 @@ is non-zero if anything failed.  It needs a built ./bash and python3.
   index, incremental updates, lifetime/ownership and efficiency.  The
   lifetime and efficiency suites are additionally re-run under
   AddressSanitizer and UndefinedBehaviorSanitizer where available.
+  Every C suite shares one harness (harness.h): its checks, its
+  closing tally, and an accounting allocator that fails a data-layer
+  suite for memory still allocated when it ends.
 
   A GitHub Actions workflow (.github/workflows/intellisense.yml)
   builds a clean checkout and runs all of it on every push.

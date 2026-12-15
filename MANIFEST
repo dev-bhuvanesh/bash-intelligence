@@ -443,6 +443,8 @@ lib/readline/ctxparse.c	f
 lib/readline/ctxparse.h	f
 lib/readline/suggprov.c	f
 lib/readline/suggprov.h	f
+lib/readline/sugghash.c	f
+lib/readline/sugghash.h	f
 lib/readline/suggmodel.c	f
 lib/readline/suggmodel.h	f
 lib/readline/dbversion.c	f
@@ -1734,7 +1736,8 @@ tests/misc/test-minus-e.2	f
 tests/misc/wait-bg.tests	f
 tests/intellisense/run.sh	f	755
 tests/intellisense/unit_bench.c	f
-tests/intellisense/cache_test.c	f
+tests/intellisense/harness.h	f
+tests/intellisense/suggcache_test.c	f
 tests/intellisense/datalayer_test.c	f
 tests/intellisense/lifetime_test.c	f
 tests/intellisense/pcache_test.c	f

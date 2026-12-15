@@ -2512,60 +2512,77 @@ sugg_popular_foreach (const char *prefix, sugg_popular_cb_t fn, void *arg)
 /*	   Filtering internal/non-interactive helper binaries	      */
 /* ------------------------------------------------------------------ */
 
-/* Non-zero when NAME is a real installed executable that a person
-   essentially never types by hand at an interactive prompt - a
-   tracing tool's internal helper, an architecture-triplet-prefixed
-   toolchain wrapper, or a version-suffixed compiler stub - rather
-   than a genuine command.  This is a narrow, pattern-based filter on
-   a small number of well-known SUFFIXES and PREFIXES; it does not
-   judge how common a command is (that is what the popularity tier
-   is for) and does not remove anything just for being obscure - a
-   real, if rarely-used, tool like "latexmk" or "lastb" still shows.
-   Only names matching one of these specific, recognizable shapes are
-   hidden. */
-int
-sugg_cmd_is_noise (const char *name)
+/* Real installed executables a person essentially never types by hand
+   at an interactive prompt - a tracing tool's internal helper, an
+   architecture-triplet-prefixed toolchain wrapper, or a version-
+   suffixed compiler stub - rather than genuine commands.  A narrow
+   filter on a few well-known shapes of name: it does not judge how
+   common a command is (that is what the popularity tier is for) and
+   removes nothing just for being obscure - a real, if rarely-used,
+   tool like "latexmk" or "lastb" still shows.
+
+   A NOISE_SUFFIX rule matches a name that ends in TEXT after at least
+   one other character; with STEM set, every character before TEXT
+   must also be one of STEM's.  A NOISE_INFIX rule matches a name that
+   contains TEXT anywhere. */
+#define NOISE_SUFFIX	1
+#define NOISE_INFIX	2
+
+typedef struct noise_rule
 {
-  size_t n;
+  int where;
+  const char *text;
+  const char *stem;
+}
+noise_rule_t;
 
-  if (name == 0 || *name == '\0')
-    return 0;
-  n = strlen (name);
-
+static const noise_rule_t noise_rules[] =
+{
   /* BCC/eBPF tracing tools' compiled helpers: cachetop-bpfcc,
      execsnoop-bpfcc, ... - invoked by their unsuffixed wrapper name
      or a dedicated bcc-tools front end in normal use, not typed with
      this suffix. */
-  if (n > 6 && strcmp (name + n - 6, "-bpfcc") == 0)
-    return 1;
+  { NOISE_SUFFIX, "-bpfcc", 0 },
 
   /* Standalone bpftrace probe scripts registered as executables:
      capable.bt, oomkill.bt, ... */
-  if (n > 3 && strcmp (name + n - 3, ".bt") == 0)
-    return 1;
+  { NOISE_SUFFIX, ".bt", 0 },
 
   /* Architecture-triplet-prefixed binutils/gcc wrappers: internal
      toolchain plumbing, invoked by build systems, not by hand -
      x86_64-linux-gnu-ar, aarch64-linux-gnu-strip, and similar. */
-  if (strstr (name, "-linux-gnu-") != 0)
-    return 1;
+  { NOISE_INFIX, "-linux-gnu-", 0 },
 
   /* Language-standard-suffixed compiler stubs: c89-gcc, c99-gcc,
      gnu99-gcc - "gcc -std=c99" is how these are actually reached. */
-  if (n > 4 && strcmp (name + n - 4, "-gcc") == 0)
-    {
-      const char *p = name;
+  { NOISE_SUFFIX, "-gcc", "0123456789abcdefghijklmnopqrstuvwxyz" },
 
-      while (*p && ((*p >= '0' && *p <= '9') ||
-		    (*p >= 'a' && *p <= 'z')))
-	p++;
-      if (p != name && p == name + n - 4)
+  { 0, 0, 0 }
+};
+
+int
+sugg_cmd_is_noise (const char *name)
+{
+  const noise_rule_t *r;
+  size_t n, len;
+
+  if (name == 0 || *name == '\0')
+    return 0;
+  n = strlen (name);
+  for (r = noise_rules; r->text; r++)
+    {
+      len = strlen (r->text);
+      if (r->where == NOISE_INFIX)
+	{
+	  if (strstr (name, r->text))
+	    return 1;
+	}
+      else if (n > len && strcmp (name + n - len, r->text) == 0
+	       && (r->stem == 0 || strspn (name, r->stem) == n - len))
 	return 1;
     }
-
   return 0;
 }
-
 
 /* ------------------------------------------------------------------ */
 /*	  Tool-family fallback, for names whatis does not know      */

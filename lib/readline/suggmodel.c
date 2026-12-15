@@ -35,6 +35,7 @@
 #endif
 
 #include "xmalloc.h"
+#include "sugghash.h"
 #include "strpool.h"
 #include "suggmodel.h"
 
@@ -222,27 +223,17 @@ sugg_entry_owned_by (const sugg_entry_t *e, const char *parent)
 unsigned int
 sugg_entry_hash (int kind, const char *parent, const char *name)
 {
-  unsigned int h = 2166136261u;
-  const unsigned char *p;
+  static const unsigned char separator = 0xff; /* "ab"+"c" != "a"+"bc" */
+  unsigned char k;
+  unsigned int h;
 
-  h ^= (unsigned int) (kind & 0xff);
-  h *= 16777619u;
-
-  if (parent != 0 && *parent != '\0')
-    for (p = (const unsigned char *) parent; *p; p++)
-      {
-	h ^= (unsigned int) *p;
-	h *= 16777619u;
-      }
-  h ^= 0xffu;			/* separator: "ab"+"c" != "a"+"bc" */
-  h *= 16777619u;
-
+  k = (unsigned char) (kind & 0xff);
+  h = sugg_hash_bytes (SUGG_HASH_INIT, &k, 1);
+  if (parent != 0)
+    h = sugg_hash_str (h, parent);
+  h = sugg_hash_bytes (h, &separator, 1);
   if (name != 0)
-    for (p = (const unsigned char *) name; *p; p++)
-      {
-	h ^= (unsigned int) *p;
-	h *= 16777619u;
-      }
+    h = sugg_hash_str (h, name);
   return h;
 }
 

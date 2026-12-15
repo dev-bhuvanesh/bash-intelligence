@@ -31,58 +31,9 @@
 #include "descriptions.h"
 #include "ctxparse.h"
 #include "suggprov.h"
+#include "sugghash.h"
 
-/* ---------------- allocation stubs with accounting ---------------- */
-
-static size_t mem_live = 0, mem_peak = 0;
-static unsigned long mem_mallocs = 0;
-
-/* Each block is prefixed with its size so free/realloc can account. */
-void *
-xmalloc (size_t n)
-{
-  size_t *p = malloc (n + sizeof (size_t));
-
-  if (p == 0)
-    abort ();
-  *p = n;
-  mem_live += n;
-  mem_mallocs++;
-  if (mem_live > mem_peak)
-    mem_peak = mem_live;
-  return p + 1;
-}
-
-void *
-xrealloc (void *old, size_t n)
-{
-  size_t *p;
-
-  if (old == 0)
-    return xmalloc (n);
-  p = (size_t *)old - 1;
-  mem_live -= *p;
-  p = realloc (p, n + sizeof (size_t));
-  if (p == 0)
-    abort ();
-  *p = n;
-  mem_live += n;
-  if (mem_live > mem_peak)
-    mem_peak = mem_live;
-  return p + 1;
-}
-
-void
-xfree (void *old)
-{
-  size_t *p;
-
-  if (old == 0)
-    return;
-  p = (size_t *)old - 1;
-  mem_live -= *p;
-  free (p);
-}
+#include "harness.h"
 
 /* sh_get_env_value stub: the tests control $PATH through this. */
 static const char *fake_path = "";
@@ -111,8 +62,6 @@ tilde_expand (const char *s)
 }
 
 /* --------------------------- helpers ------------------------------ */
-
-static int t_pass = 0, t_fail = 0;
 
 /* The scratch root, and whether this run created it (and so removes it). */
 static char unit_root[1024];
@@ -176,12 +125,6 @@ setup_root (void)
   sprintf (path_50k, "%s/bin50k", unit_root);
 }
 
-#define CHECK(name, cond)						\
-  do {									\
-    if (cond) { t_pass++; printf ("PASS  %s\n", (name)); }		\
-    else      { t_fail++; printf ("FAIL  %s\n", (name)); }		\
-  } while (0)
-
 static double
 now_ns (void)
 {
@@ -201,6 +144,61 @@ free_vec (char **v, int n)
 }
 
 /* ------------------------- unit tests ----------------------------- */
+
+/* The one hash.  pcache.c's shard checksum is this function, on disk,
+   so a change to it must be deliberate: known answers pin it. */
+static void
+test_hash (void)
+{
+  CHECK ("hash: FNV-1a of the empty string",
+	 sugg_hash_str (SUGG_HASH_INIT, "") == 0x811c9dc5u);
+  CHECK ("hash: FNV-1a of \"a\"",
+	 sugg_hash_str (SUGG_HASH_INIT, "a") == 0xe40c292cu);
+  CHECK ("hash: FNV-1a of \"foobar\", as bytes",
+	 sugg_hash_bytes (SUGG_HASH_INIT, "foobar", 6) == 0xbf9cf968u);
+  CHECK ("hash: parts fed in turn hash as the whole",
+	 sugg_hash_str (sugg_hash_str (SUGG_HASH_INIT, "foo"), "bar")
+	 == sugg_hash_bytes (SUGG_HASH_INIT, "foobar", 6));
+  CHECK ("hash: bytes above 0x7f are unsigned",
+	 sugg_hash_str (SUGG_HASH_INIT, "\xff")
+	 == sugg_hash_bytes (SUGG_HASH_INIT, "\xff", 1));
+}
+
+/* The noise rules (descriptions.c): each shape hides what it names
+   and nothing that only resembles it. */
+static void
+test_noise (void)
+{
+  static const char *const noise[] =
+  {
+    "execsnoop-bpfcc", "oomkill.bt", "x86_64-linux-gnu-ar",
+    "aarch64-linux-gnu-gcc", "c99-gcc", "gnu99-gcc"
+  };
+  static const char *const kept[] =
+  {
+    "", "-bpfcc", ".bt", "bt", "gcc", "-gcc", "x86_64-gcc", "C99-gcc",
+    "latexmk", "lastb", "bpftrace", "linux-gnu-x"
+  };
+  int i, ok;
+
+  ok = 1;
+  for (i = 0; i < (int) (sizeof (noise) / sizeof (noise[0])); i++)
+    if (sugg_cmd_is_noise (noise[i]) == 0)
+      {
+	printf ("      not noise: %s\n", noise[i]);
+	ok = 0;
+      }
+  CHECK ("noise: each rule hides the names it describes", ok);
+  ok = 1;
+  for (i = 0; i < (int) (sizeof (kept) / sizeof (kept[0])); i++)
+    if (sugg_cmd_is_noise (kept[i]))
+      {
+	printf ("      noise: %s\n", kept[i]);
+	ok = 0;
+      }
+  CHECK ("noise: a bare suffix, a foreign stem or a near miss is kept", ok);
+  CHECK ("noise: NULL is not noise", sugg_cmd_is_noise (0) == 0);
+}
 
 static void
 test_matcher_basic (void)
@@ -880,9 +878,9 @@ bench_50k (void)
   free_vec (out, n);
   printf ("one-time trie build (50,000 names): %.1f ms\n", (t1 - t0) / 1e6);
   printf ("trie memory for 50,000 names: %.2f MiB "
-	  "(live allocations: %.2f MiB total, %lu mallocs)\n",
+	  "(live allocations: %.2f MiB total, %lu allocation calls)\n",
 	  (mem_live - before) / 1048576.0, mem_live / 1048576.0,
-	  mem_mallocs);
+	  mem_calls);
 
   /* Steady-state lookups: this is the per-keystroke cost. */
   total = 0;
@@ -1697,9 +1695,13 @@ bench_context (void)
 int
 main (void)
 {
+  int status;
+
   setup_root ();
   printf ("scratch directory: %s\n", unit_root);
 
+  test_hash ();
+  test_noise ();
   test_matcher_basic ();
   test_matcher_path_rebuild ();
   test_matcher_shell ();
@@ -1723,7 +1725,7 @@ main (void)
   bench_descriptions ();
   bench_context ();
 
-  printf ("\n%d passed, %d failed\n", t_pass, t_fail);
+  status = harness_report (0);
   printf ("memory at exit: %.2f MiB live, peak %.2f MiB\n",
 	  mem_live / 1048576.0, mem_peak / 1048576.0);
   if (own_root)
@@ -1735,5 +1737,5 @@ main (void)
       if (system (cmd) != 0)
 	printf ("could not remove %s\n", unit_root);
     }
-  return t_fail ? 1 : 0;
+  return status;
 }

@@ -159,9 +159,10 @@ Everything else lives in new files under `lib/readline/`, plus
 
 ### IntelliSense modules — ACTIVE (in the live keystroke path)
 
-All new, all flat in `lib/readline/`. These twelve are the live path:
+All new, all flat in `lib/readline/`. These thirteen are the live path:
 `suggestion.c`, `suggprov.c` and `popup.c` call them directly, or, for
-`dirstamp.c`, through `cache.c` and `matcher.c`.
+`dirstamp.c`, through `cache.c` and `matcher.c`, and for `sugghash.c`
+through `ranking.c`.
 
 | File | Responsibility |
 |---|---|
@@ -177,6 +178,7 @@ All new, all flat in `lib/readline/`. These twelve are the live path:
 | `descriptions.c/.h` | The large data file: 2,256 curated command descriptions, 90 tool-family fallback patterns, a global popularity tier table, flag/subcommand tables for 28 commands, and `cmd_arg_types[]`, what a command takes as its argument (`sugg_arg_type()`). Description and popularity lookups are binary searches over a name-sorted index built on first use. |
 | `fileicons.c/.h` | Extension/filename → icon class, used by file-mode classification; and whether a mount point holds removable media (`removable_roots[]`). |
 | `fuzzy.c/.h` | Typo-tolerant matching: optimal string alignment distance (Levenshtein **plus adjacent transposition**) with early cutoff, scored against popularity. |
+| `sugghash.c/.h` | The one string hash (FNV-1a) of the engine and its data layer: `ranking.c` on the live path, and `suggmodel`, `strpool`, `lazydesc` and `pcache` below. Five modules carried a copy each; `pcache.c`'s checksum is on disk, so they must not drift. Known answers in `unit_bench.c` pin it. |
 
 ### IntelliSense modules — UNWIRED (built, tested, not connected)
 
@@ -432,7 +434,7 @@ sh tests/intellisense/run.sh
 | `efficiency_test.c` | 132 | dedup, lazy resolution, bounded retrieval (+ sanitizer run) |
 | `pcache_test.c` | 131 | on-disk storage, validation, atomic writes, file safety |
 | `unit_bench.c` | 98 | matcher, dircache, stamps, LRU, ranking, fuzzy, descriptions, context, mounts |
-| `cache_test.c` | 89 | lookup, metadata, size, LRU eviction |
+| `suggcache_test.c` | 89 | `suggcache.c`: lookup, metadata, size, LRU eviction |
 | `prefixidx_test.c` | 83 | command / option / directory indexes |
 | `lifetime_test.c` | 75 | ownership, use-after-free, observers (+ sanitizer run) |
 | `pkgmgr_test.c` | 45 | `pkg` backend command strings, quoting, sudo placement |
@@ -456,7 +458,13 @@ with a small screen model (`vtscreen.py`) and asserts on what the
 terminal shows as well as on the raw byte stream.
 
 The suite has **one** shared source-file definition; do not reintroduce
-per-suite link lists.
+per-suite link lists. The C suites likewise share one harness,
+`tests/intellisense/harness.h`: `CHECK`, the tallies and the closing
+report `run.sh` counts from, and the accounting allocator (`mem_live`,
+`mem_peak`, `mem_calls`) that fails a suite for bytes still live at
+the end. A suite of shell sources (`pkgmgr_test.c`) brings its own
+`sh_xmalloc` and defines `HARNESS_OWN_ALLOCATOR`. Do not copy the
+harness into a suite again: the copies had drifted apart.
 
 Requires `python3` and a built `./bash`. The same run passes in CI on
 `ubuntu-24.04`.

@@ -36,6 +36,7 @@
 #endif
 
 #include "xmalloc.h"
+#include "sugghash.h"
 #include "strpool.h"
 #include "lazydesc.h"
 
@@ -74,15 +75,7 @@ static sugg_lazy_stats_t stats;
 static unsigned int
 hash_name (const char *s)
 {
-  unsigned int h = 2166136261u;
-  const unsigned char *p;
-
-  for (p = (const unsigned char *) s; *p; p++)
-    {
-      h ^= (unsigned int) *p;
-      h *= 16777619u;
-    }
-  return h;
+  return sugg_hash_str (SUGG_HASH_INIT, s);
 }
 
 static void

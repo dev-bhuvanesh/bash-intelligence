@@ -35,6 +35,7 @@
 #endif
 
 #include "xmalloc.h"
+#include "sugghash.h"
 #include "strpool.h"
 
 /* A chained hash table of reference-counted strings.  The string lives
@@ -64,19 +65,10 @@ static size_t nbytes = 0;
 static size_t nbytes_naive = 0;
 static sugg_intern_stats_t stats;
 
-/* FNV-1a, the same function the rest of the data layer hashes with. */
 static unsigned int
 hash_str (const char *s, size_t len)
 {
-  unsigned int h = 2166136261u;
-  size_t i;
-
-  for (i = 0; i < len; i++)
-    {
-      h ^= (unsigned int) (unsigned char) s[i];
-      h *= 16777619u;
-    }
-  return h;
+  return sugg_hash_bytes (SUGG_HASH_INIT, s, len);
 }
 
 static void

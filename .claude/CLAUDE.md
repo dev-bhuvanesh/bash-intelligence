@@ -232,7 +232,7 @@ pass:
 | `efficiency_test.c` | 132 | dedup, lazy resolution, bounded retrieval |
 | `pcache_test.c` | 131 | on-disk storage, validation, atomic writes, file safety |
 | `unit_bench.c` | 98 | matcher, dircache, stamps, LRU, ranking, fuzzy, descriptions, context, mounts |
-| `cache_test.c` | 89 | lookup, metadata, size, LRU eviction |
+| `suggcache_test.c` | 89 | `suggcache.c`: lookup, metadata, size, LRU eviction |
 | `prefixidx_test.c` | 83 | command / option / directory indexes |
 | `lifetime_test.c` | 75 | ownership, use-after-free, observers |
 | `pkgmgr_test.c` | 45 | `pkg` backend command strings |
@@ -253,6 +253,13 @@ the suites as `$INTELLISENSE_TEST_TMP`.
 > `run.sh` has **one** shared source definition (`DATA_SRC` plus per-layer
 > additions). It used to carry seven duplicated lists, which caused two
 > build breaks in a single session. Do not reintroduce per-suite lists.
+>
+> The C suites share **one** harness, `tests/intellisense/harness.h`:
+> `CHECK`, the tallies, `harness_report()` (the closing line `run.sh`
+> counts from) and the accounting allocator that fails a suite for
+> bytes still live. `pkgmgr_test.c`, a suite of shell sources, keeps its
+> own `sh_xmalloc` under `HARNESS_OWN_ALLOCATOR`. Nine copies had drifted
+> apart; do not copy it into a suite again.
 
 The same run passes in CI on `ubuntu-24.04` (run `49182247008`, at
 `dedca99`, all 15 runs green).
@@ -321,7 +328,7 @@ key press
                         └─ sugg_parse_context(): which command the cursor is in
 ```
 
-### 5.1 ACTIVE — 12 modules in the live path
+### 5.1 ACTIVE — 13 modules in the live path
 
 | File | Lines (c+h) | Responsibility |
 |---|---|---|
@@ -337,6 +344,7 @@ key press
 | `fileicons.c/.h` | 228+39 | extension/filename → icon class for file suggestions; whether a mount point holds removable media |
 | `dirstamp.c/.h` | 94+77 | directory stamps: identity, nanosecond times, size, the two-second racy window |
 | `histmatch.c/.h` | 64+41 | promoted lines, read out of `ranking.c` — **not** the shell's history list |
+| `sugghash.c/.h` | 57+41 | the one string hash, FNV-1a, for `ranking.c` and the §5.2 layer; `pcache`'s on-disk checksum is this function, so known answers in `unit_bench.c` pin it |
 
 ### 5.2 UNWIRED — built, tested, not connected
 
@@ -440,7 +448,7 @@ fails if any other does:
 | File | What was added |
 |---|---|
 | [bashline.c](../bashline.c) | `bash_sugg_context()` ([:457](../bashline.c#L457)), `bash_define_pkg_aliases()` ([:483](../bashline.c#L483)), `bash_pkg_setup()` ([:525](../bashline.c#L525)) and its deferral hook `bash_pkg_startup()` ([:541](../bashline.c#L541)); in `initialize_readline()`, for interactive shells only: `sugg_register_functions()` ([:632](../bashline.c#L632)), the context hook and `sugg_initialize()` ([:767-768](../bashline.c#L767-L768)), matcher seeding with enabled builtins and reserved words, and `pkg` with its aliases at the first prompt ([:797](../bashline.c#L797)). **The only touch point in the shell core.** |
-| [lib/readline/Makefile.in](../lib/readline/Makefile.in) | `SUGGOBJ` ([:117](../lib/readline/Makefile.in#L117)) — 22 objects — sources, headers and dependency rules |
+| [lib/readline/Makefile.in](../lib/readline/Makefile.in) | `SUGGOBJ` ([:119](../lib/readline/Makefile.in#L119)) — 25 objects — sources, headers and dependency rules |
 | [Makefile.in](../Makefile.in) | `pkgmgr.c`/`.o`, readline source/object lists |
 | [builtins/Makefile.in](../builtins/Makefile.in) | `pkg.def` wiring and `pkg.o` dependency rules |
 | [MANIFEST](../MANIFEST) | the feature's files, so `support/mkclone` copies them |
@@ -510,7 +518,7 @@ the field NULL instead.
 
 1. Create `lib/readline/<name>.c` / `.h` — **flat**.
 2. Add `<name>.o` to `SUGGOBJ`
-   ([lib/readline/Makefile.in:117](../lib/readline/Makefile.in#L117)), the
+   ([lib/readline/Makefile.in:119](../lib/readline/Makefile.in#L119)), the
    source and header to `CSOURCES`/`HSOURCES`, and a dependency rule.
 3. Add the source and header to `READLINE_SOURCE` in
    [Makefile.in](../Makefile.in) — that list is what triggers the readline

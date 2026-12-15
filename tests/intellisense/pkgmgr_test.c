@@ -24,6 +24,10 @@
 
 #include "pkgmgr.h"
 
+/* pkgmgr.c is a shell source: it allocates through sh_xmalloc, below. */
+#define HARNESS_OWN_ALLOCATOR
+#include "harness.h"
+
 /* ---------------- the symbols pkgmgr.c imports ---------------- */
 
 static char *test_path = "/usr/bin:/bin";
@@ -69,16 +73,6 @@ release (char *s)
 {
   sh_xfree (s, __FILE__, __LINE__);
 }
-
-/* ---------------- reporting ---------------- */
-
-static int t_pass = 0, t_fail = 0;
-
-#define CHECK(name, cond)						\
-  do {									\
-    if (cond) { t_pass++; printf ("PASS  %s\n", (name)); }		\
-    else      { t_fail++; printf ("FAIL  %s\n", (name)); }		\
-  } while (0)
 
 static int
 has (const char *s, const char *needle)
@@ -752,6 +746,5 @@ main (void)
   if (live_blocks != 0)
     printf ("      live blocks: %ld\n", live_blocks);
 
-  printf ("\n%d passed, %d failed\n", t_pass, t_fail);
-  return t_fail ? 1 : 0;
+  return harness_report (0);
 }

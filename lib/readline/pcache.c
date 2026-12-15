@@ -43,6 +43,7 @@
 #endif
 
 #include "xmalloc.h"
+#include "sugghash.h"
 #include "suggmodel.h"
 #include "dbversion.h"
 #include "datastore.h"
@@ -156,24 +157,17 @@ get64 (const unsigned char *p)
   return (long) u;
 }
 
-/* FNV-1a.  The same function the data model hashes keys with, applied
-   to bytes: enough to catch truncation and bit rot, which is what a
-   cache needs.  It is not a defence against a deliberately crafted
-   file - anyone able to write into the cache directory can already
-   write whatever they like into it, so integrity here means "did this
-   survive being stored", not "who wrote it". */
+/* FNV-1a (sugghash.c), the function the data model hashes keys with,
+   applied to bytes: enough to catch truncation and bit rot, which is
+   what a cache needs.  It is not a defence against a deliberately
+   crafted file - anyone able to write into the cache directory can
+   already write whatever they like into it, so integrity here means
+   "did this survive being stored", not "who wrote it".  The value is
+   on disk: changing the function invalidates every shard written. */
 static unsigned int
 checksum (const unsigned char *p, size_t n)
 {
-  unsigned int h = 2166136261u;
-  size_t i;
-
-  for (i = 0; i < n; i++)
-    {
-      h ^= (unsigned int) p[i];
-      h *= 16777619u;
-    }
-  return h;
+  return sugg_hash_bytes (SUGG_HASH_INIT, p, n);
 }
 
 unsigned int

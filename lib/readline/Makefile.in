@@ -95,7 +95,7 @@ CSOURCES = $(srcdir)/readline.c $(srcdir)/funmap.c $(srcdir)/keymaps.c \
 	   $(srcdir)/ranking.c $(srcdir)/popup.c $(srcdir)/histmatch.c \
 	   $(srcdir)/descriptions.c $(srcdir)/fileicons.c \
 	   $(srcdir)/fuzzy.c $(srcdir)/dirstamp.c $(srcdir)/ctxparse.c \
-	   $(srcdir)/suggprov.c \
+	   $(srcdir)/suggprov.c $(srcdir)/sugghash.c \
 	   $(srcdir)/suggmodel.c $(srcdir)/dbversion.c $(srcdir)/datastore.c \
 	   $(srcdir)/suggdb.c $(srcdir)/suggcache.c $(srcdir)/pcache.c \
 	   $(srcdir)/prefixidx.c $(srcdir)/incremental.c $(srcdir)/strpool.c \
@@ -107,7 +107,7 @@ HSOURCES = readline.h rldefs.h chardefs.h keymaps.h history.h histlib.h \
 	   ansi_stdlib.h rlstdc.h tcap.h xmalloc.h rlprivate.h rlshell.h \
 	   rltypedefs.h rlmbutil.h colors.h parse-colors.h \
 	   suggestion.h matcher.h cache.h ranking.h popup.h histmatch.h fileicons.h fuzzy.h \
-	   descriptions.h dirstamp.h ctxparse.h suggprov.h \
+	   descriptions.h dirstamp.h ctxparse.h suggprov.h sugghash.h \
 	   suggmodel.h dbversion.h datastore.h suggdb.h suggcache.h pcache.h \
 	   prefixidx.h incremental.h strpool.h lazydesc.h resultwin.h \
 	   sugglayer.h
@@ -116,7 +116,7 @@ HISTOBJ = history.o histexpand.o histfile.o histsearch.o shell.o savestring.o \
 	  mbutil.o
 TILDEOBJ = tilde.o
 COLORSOBJ = colors.o parse-colors.o
-SUGGOBJ = suggestion.o matcher.o cache.o ranking.o popup.o histmatch.o descriptions.o fileicons.o fuzzy.o dirstamp.o ctxparse.o suggprov.o \
+SUGGOBJ = suggestion.o matcher.o cache.o ranking.o popup.o histmatch.o descriptions.o fileicons.o fuzzy.o dirstamp.o ctxparse.o suggprov.o sugghash.o \
 	  suggmodel.o dbversion.o datastore.o suggdb.o suggcache.o pcache.o prefixidx.o incremental.o strpool.o lazydesc.o resultwin.o \
 	  sugglayer.o
 OBJECTS = readline.o vi_mode.o funmap.o keymaps.o parens.o search.o \
@@ -400,9 +400,11 @@ matcher.o: matcher.c matcher.h dirstamp.h rlshell.h xmalloc.h ${BUILD_DIR}/confi
 matcher.o: rldefs.h rlconf.h rlstdc.h
 cache.o: cache.c cache.h dirstamp.h posixstat.h posixdir.h xmalloc.h ${BUILD_DIR}/config.h
 cache.o: rldefs.h rlconf.h rlstdc.h
-ranking.o: ranking.c ranking.h descriptions.h xmalloc.h ${BUILD_DIR}/config.h
+ranking.o: ranking.c ranking.h descriptions.h sugghash.h xmalloc.h
+ranking.o: ${BUILD_DIR}/config.h
 ranking.o: rldefs.h rlconf.h rlstdc.h
 dirstamp.o: dirstamp.c dirstamp.h ${BUILD_DIR}/config.h
+sugghash.o: sugghash.c sugghash.h ${BUILD_DIR}/config.h
 ctxparse.o: ctxparse.c ctxparse.h ${BUILD_DIR}/config.h
 popup.o: popup.c popup.h suggestion.h fileicons.h readline.h rldefs.h rlprivate.h
 popup.o: rlshell.h xmalloc.h rlconf.h rlstdc.h
@@ -412,7 +414,8 @@ fuzzy.o: fuzzy.c fuzzy.h matcher.h descriptions.h rlshell.h xmalloc.h ${BUILD_DI
 fuzzy.o: rldefs.h rlconf.h rlstdc.h
 descriptions.o: descriptions.c descriptions.h ${BUILD_DIR}/config.h
 fileicons.o: fileicons.c fileicons.h suggestion.h ${BUILD_DIR}/config.h
-suggmodel.o: suggmodel.c suggmodel.h xmalloc.h ${BUILD_DIR}/config.h
+suggmodel.o: suggmodel.c suggmodel.h sugghash.h xmalloc.h
+suggmodel.o: ${BUILD_DIR}/config.h
 dbversion.o: dbversion.c dbversion.h ${BUILD_DIR}/config.h
 datastore.o: datastore.c datastore.h suggmodel.h dbversion.h xmalloc.h
 datastore.o: ${BUILD_DIR}/config.h
@@ -421,14 +424,15 @@ suggdb.o: ${BUILD_DIR}/config.h
 suggcache.o: suggcache.c suggcache.h suggmodel.h xmalloc.h
 suggcache.o: ${BUILD_DIR}/config.h
 pcache.o: pcache.c pcache.h suggmodel.h dbversion.h datastore.h suggdb.h
-pcache.o: xmalloc.h ${BUILD_DIR}/config.h
+pcache.o: sugghash.h xmalloc.h ${BUILD_DIR}/config.h
 prefixidx.o: prefixidx.c prefixidx.h suggmodel.h datastore.h suggdb.h
 prefixidx.o: suggcache.h
 incremental.o: incremental.c incremental.h suggmodel.h datastore.h suggdb.h
 incremental.o: suggcache.h prefixidx.h pcache.h dirstamp.h xmalloc.h
 incremental.o: ${BUILD_DIR}/config.h
-strpool.o: strpool.c strpool.h xmalloc.h ${BUILD_DIR}/config.h
-lazydesc.o: lazydesc.c lazydesc.h strpool.h xmalloc.h ${BUILD_DIR}/config.h
+strpool.o: strpool.c strpool.h sugghash.h xmalloc.h ${BUILD_DIR}/config.h
+lazydesc.o: lazydesc.c lazydesc.h strpool.h sugghash.h xmalloc.h
+lazydesc.o: ${BUILD_DIR}/config.h
 resultwin.o: resultwin.c resultwin.h prefixidx.h suggmodel.h xmalloc.h
 resultwin.o: ${BUILD_DIR}/config.h
 sugglayer.o: sugglayer.c sugglayer.h suggdb.h suggcache.h prefixidx.h

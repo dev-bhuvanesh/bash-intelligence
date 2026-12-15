@@ -41,6 +41,7 @@ export PYTHONDONTWRITEBYTECODE
 # pointing at the list.  A single definition removes the class of
 # mistake: a module added here reaches every suite at once.
 DATA_SRC="\
+lib/readline/sugghash.c \
 lib/readline/strpool.c \
 lib/readline/suggmodel.c \
 lib/readline/dbversion.c \
@@ -68,7 +69,8 @@ lib/readline/fuzzy.c \
 lib/readline/dirstamp.c \
 lib/readline/ctxparse.c \
 lib/readline/histmatch.c \
-lib/readline/suggprov.c"
+lib/readline/suggprov.c \
+lib/readline/sugghash.c"
 
 CC=${CC:-cc}
 CC_TEST="$CC -O2 -DHAVE_CONFIG_H -I. -Ilib/readline"
@@ -147,7 +149,7 @@ fi
 
 suite prefixidx  "$CC_TEST" "$here/prefixidx_test.c" $INDEX_SRC $DATA_SRC
 suite pcache     "$CC_TEST" "$here/pcache_test.c" $PCACHE_SRC $DATA_SRC
-suite cache      "$CC_TEST" "$here/cache_test.c" $CACHE_SRC $DATA_SRC
+suite suggcache  "$CC_TEST" "$here/suggcache_test.c" $CACHE_SRC $DATA_SRC
 suite unit_bench "$CC_TEST" "$here/unit_bench.c" $UNIT_SRC
 suite pkgmgr     "$CC_PKG" "$here/pkgmgr_test.c" pkgmgr.c
 

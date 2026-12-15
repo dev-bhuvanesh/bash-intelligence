@@ -1,10 +1,12 @@
-/* cache_test.c -- unit tests for the Bash IntelliSense in-memory
-   suggestion result cache: lookup and hit/miss behaviour, entry
-   metadata, size management, and LRU eviction.
+/* suggcache_test.c -- unit tests for the Bash IntelliSense in-memory
+   suggestion result cache (suggcache.c): lookup and hit/miss
+   behaviour, entry metadata, size management, and LRU eviction.  The
+   live path's own cache.c is unit_bench.c's; this file was called
+   cache_test.c, which named the wrong module.
 
    Compiles suggcache.c and the data model it stores standalone (no
-   readline, no terminal) by providing the xmalloc family.  The stubs
-   keep byte counters, so the suite also proves the cache frees
+   readline, no terminal), with the allocator from harness.h.  It
+   keeps byte counters, so the suite also proves the cache frees
    everything it takes copies of - which is the failure that matters
    most here, since the whole point of the layer is to hold data that
    would otherwise be transient.
@@ -19,67 +21,7 @@
 #include "suggmodel.h"
 #include "suggcache.h"
 
-/* ---------------- allocation stubs with accounting ---------------- */
-
-static size_t mem_live = 0, mem_peak = 0;
-static unsigned long mem_calls = 0;
-
-void *
-xmalloc (size_t n)
-{
-  size_t *p = malloc (n + sizeof (size_t));
-
-  if (p == 0)
-    abort ();
-  *p = n;
-  mem_live += n;
-  mem_calls++;
-  if (mem_live > mem_peak)
-    mem_peak = mem_live;
-  return p + 1;
-}
-
-void *
-xrealloc (void *old, size_t n)
-{
-  size_t *p;
-
-  if (old == 0)
-    return xmalloc (n);
-  p = (size_t *) old - 1;
-  mem_live -= *p;
-  p = realloc (p, n + sizeof (size_t));
-  if (p == 0)
-    abort ();
-  *p = n;
-  mem_live += n;
-  mem_calls++;
-  if (mem_live > mem_peak)
-    mem_peak = mem_live;
-  return p + 1;
-}
-
-void
-xfree (void *old)
-{
-  size_t *p;
-
-  if (old == 0)
-    return;
-  p = (size_t *) old - 1;
-  mem_live -= *p;
-  free (p);
-}
-
-/* --------------------------- harness ------------------------------ */
-
-static int t_pass = 0, t_fail = 0;
-
-#define CHECK(name, cond)						\
-  do {									\
-    if (cond) { t_pass++; printf ("PASS  %s\n", (name)); }		\
-    else      { t_fail++; printf ("FAIL  %s\n", (name)); }		\
-  } while (0)
+#include "harness.h"
 
 /* Build a throwaway result list the cache can copy from. */
 static sugg_entry_t *
@@ -675,8 +617,5 @@ main (void)
   test_churn ();
   test_scaling ();
 
-  printf ("\n%d passed, %d failed\n", t_pass, t_fail);
-  if (mem_live != 0)
-    printf ("LEAK  %lu bytes still live\n", (unsigned long) mem_live);
-  return (t_fail || mem_live) ? 1 : 0;
+  return harness_report (1);
 }

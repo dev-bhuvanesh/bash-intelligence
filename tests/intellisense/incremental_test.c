@@ -33,60 +33,7 @@
 #include "lazydesc.h"
 #include "sugglayer.h"
 
-/* ---------------- allocation stubs with accounting ---------------- */
-
-static size_t mem_live = 0;
-
-void *
-xmalloc (size_t n)
-{
-  size_t *p = malloc (n + sizeof (size_t));
-
-  if (p == 0)
-    abort ();
-  *p = n;
-  mem_live += n;
-  return p + 1;
-}
-
-void *
-xrealloc (void *old, size_t n)
-{
-  size_t *p;
-
-  if (old == 0)
-    return xmalloc (n);
-  p = (size_t *) old - 1;
-  mem_live -= *p;
-  p = realloc (p, n + sizeof (size_t));
-  if (p == 0)
-    abort ();
-  *p = n;
-  mem_live += n;
-  return p + 1;
-}
-
-void
-xfree (void *old)
-{
-  size_t *p;
-
-  if (old == 0)
-    return;
-  p = (size_t *) old - 1;
-  mem_live -= *p;
-  free (p);
-}
-
-/* --------------------------- harness ------------------------------ */
-
-static int t_pass = 0, t_fail = 0;
-
-#define CHECK(name, cond)						\
-  do {									\
-    if (cond) { t_pass++; printf ("PASS  %s\n", (name)); }		\
-    else      { t_fail++; printf ("FAIL  %s\n", (name)); }		\
-  } while (0)
+#include "harness.h"
 
 static char scratch[128];
 
@@ -1341,8 +1288,5 @@ main (void)
   rmdir (scratch);
   cleanup_scratch_base ();
 
-  printf ("\n%d passed, %d failed\n", t_pass, t_fail);
-  if (mem_live != 0)
-    printf ("LEAK  %lu bytes still live\n", (unsigned long) mem_live);
-  return (t_fail || mem_live) ? 1 : 0;
+  return harness_report (1);
 }

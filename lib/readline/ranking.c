@@ -33,6 +33,7 @@
 #endif
 
 #include "rldefs.h"
+#include "sugghash.h"
 #include "xmalloc.h"
 #include "ranking.h"
 #include "descriptions.h"
@@ -63,18 +64,10 @@ static unsigned int rank_size = 0;	/* always a power of two */
 static unsigned int rank_count = 0;
 static unsigned int rank_clock = 0;	/* monotonically increasing */
 
-/* FNV-1a string hash: cheap and good enough for short names. */
 static unsigned int
 rank_hash (const char *s)
 {
-  unsigned int h = 2166136261u;
-
-  while (*s)
-    {
-      h ^= (unsigned char)*s++;
-      h *= 16777619u;
-    }
-  return h;
+  return sugg_hash_str (SUGG_HASH_INIT, s);
 }
 
 /* Grow (or create) the table to NEWSIZE slots and rehash. */

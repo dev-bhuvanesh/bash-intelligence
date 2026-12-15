@@ -335,6 +335,17 @@ no longer installs Notepad++. apk gained a column, filled only where
 Alpine's name is certain (`build-base`, `docker`, `docker-cli-compose`)
 or the software is certainly not packaged there.
 
+**D20. One hash, one noise rule table.** *(2026-12-15)* Five modules
+(`ranking`, `suggmodel`, `strpool`, `lazydesc`, `pcache`) carried their
+own FNV-1a. `pcache`'s copy is an on-disk checksum, so a copy that
+drifted would turn every saved shard into a "damaged" one and delete
+it. They now share `sugghash.c`, pinned by known answers in
+`unit_bench.c`; `sugg_entry_hash` was checked equal to the old code on
+3,564 inputs, and an interleaved A/B of ranking and the provider showed
+no cost. `sugg_cmd_is_noise()` became a table of suffix and infix rules
+(`noise_rules[]` in `descriptions.c`), checked equal to the old branches
+on 1,526 `$PATH` names.
+
 ---
 
 ## X — Documentation status
@@ -410,7 +421,7 @@ locally and in CI run `49182247008`)*
 | `efficiency_test.c` | 132 (+132 sanitized) |
 | `pcache_test.c` | 131 |
 | `unit_bench.c` | 98 |
-| `cache_test.c` | 89 |
+| `suggcache_test.c` | 89 |
 | `prefixidx_test.c` | 83 |
 | `lifetime_test.c` | 75 (+75 sanitized) |
 | `pkgmgr_test.c` | 45 |
@@ -423,6 +434,14 @@ additions. It used to have seven duplicated lists, and that duplication
 caused two build breaks in one session (a doubled `strpool.c`, then a
 missing one) — both surfacing as link errors in an *unrelated* suite.
 Do not reintroduce per-suite lists.
+The C suites likewise share one harness, `tests/intellisense/harness.h`
+(2026-12-15): `CHECK`, the tallies, `harness_report()` and the
+accounting allocator (`mem_live`, `mem_peak`, `mem_calls`). Nine copies
+had drifted — two counted allocation calls under different names, one
+never checked for leaks. `pkgmgr_test.c` brings shell sources with their
+own `sh_xmalloc` and defines `HARNESS_OWN_ALLOCATOR`. `cache_test.c` was
+renamed `suggcache_test.c`, after the module it tests: `cache.c` is a
+different module, tested in `unit_bench.c`.
 
 **T3. The pty harness models the screen** (`vtscreen.py`) and no longer
 answers `ESC[6n`; it records whether one was ever sent and asserts none
