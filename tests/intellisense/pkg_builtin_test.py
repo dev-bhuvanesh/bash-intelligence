@@ -189,6 +189,14 @@ class Interactive:
     def run(self, script, workdir, timeout=30):
         self.seq += 1
         base = os.path.join(workdir, "run%d" % self.seq)
+        # Every shell numbers its runs from one in the same directory.
+        # A status file left by an earlier shell made this one look
+        # finished the moment it started, with its output still empty.
+        for ext in (".rc", ".out", ".err"):
+            try:
+                os.unlink(base + ext)
+            except OSError:
+                pass
         with open(base + ".sh", "w") as f:
             f.write(script + "\n")
         line = ("( . '%s.sh' ) >'%s.out' 2>'%s.err' </dev/null; "
