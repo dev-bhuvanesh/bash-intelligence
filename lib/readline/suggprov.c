@@ -59,9 +59,6 @@
 #include "descriptions.h"
 #include "fileicons.h"
 
-/* Raw candidates gathered before ranking truncates the list. */
-#define SUGG_RAW_MAX	512
-
 /* The longest argument a directory or file provider looks at. */
 #define SUGG_ARG_MAX	2048
 
@@ -130,6 +127,102 @@ add_commands (sugg_list_t *list, char **cand, int n, char **hist, int h)
     }
 }
 
+/* Choosing the best SUGG_MAX_ITEMS commands under a prefix.  The
+   ranking policy orders by exact match, use, recency, curated
+   popularity and then byte order; a name that is not the prefix, has
+   no recorded use and is not in the popularity table ties with every
+   other such name on all but the last, so among those the trie's own
+   byte order decides.  The walk can therefore stop once it has seen a
+   popup's worth: past that point only a used or a popular name could
+   still make the list, and those are few and found directly.  Walking
+   every match instead cost 4.7 ms per cache miss for a one-letter
+   prefix on a 50,000-command $PATH. */
+typedef struct cmd_walk
+{
+  sugg_rank_top_t *top;
+  int seen;			/* names the trie walk has offered */
+  char *last;			/* the last of them, once it stopped early */
+}
+cmd_walk_t;
+
+/* sugg_matcher_foreach callback: the first SUGG_MAX_ITEMS names in byte
+   order. */
+static int
+walk_name (const char *name, int len, void *arg)
+{
+  cmd_walk_t *w;
+
+  (void)len;
+  w = (cmd_walk_t *)arg;
+  if (sugg_cmd_is_noise (name))
+    return 0;			/* never shown, so it takes no place */
+  sugg_rank_top_add (w->top, name);
+  if (++w->seen < SUGG_MAX_ITEMS)
+    return 0;
+  w->last = savestring (name);
+  return 1;
+}
+
+/* A used or popular name past the walk's stopping point, if it is a
+   command at all: the table of uses also holds names that were typed
+   but never existed, and the popularity table names commands this
+   system may not have. */
+static int
+beyond_walk (const cmd_walk_t *w, const char *name)
+{
+  return strcmp (name, w->last) > 0 && sugg_matcher_known (name) &&
+	 sugg_cmd_is_noise (name) == 0;
+}
+
+static void
+used_name (const char *name, void *arg)
+{
+  cmd_walk_t *w;
+
+  w = (cmd_walk_t *)arg;
+  if (beyond_walk (w, name))
+    sugg_rank_top_add (w->top, name);
+}
+
+/* A popular name that also has a recorded use was offered already. */
+static void
+popular_name (const char *name, void *arg)
+{
+  cmd_walk_t *w;
+  unsigned int freq, tick;
+
+  w = (cmd_walk_t *)arg;
+  sugg_rank_stats (name, &freq, &tick);
+  if (freq == 0 && tick == 0 && beyond_walk (w, name))
+    sugg_rank_top_add (w->top, name);
+}
+
+/* The selection must hold a whole popup. */
+typedef char sugg_top_holds_popup[(SUGG_MAX_ITEMS <= SUGG_RANK_TOP_MAX)
+				  ? 1 : -1];
+
+/* Up to SUGG_MAX_ITEMS commands starting with PREFIX into OUT, best
+   first; returns how many.  The caller owns them. */
+static int
+best_commands (const char *prefix, char **out)
+{
+  static sugg_rank_top_t top;	/* 128 entries: kept off the stack */
+  cmd_walk_t w;
+
+  sugg_rank_top_init (&top, prefix, SUGG_MAX_ITEMS);
+  w.top = &top;
+  w.seen = 0;
+  w.last = 0;
+  sugg_matcher_foreach (prefix, walk_name, &w);
+  if (w.last)
+    {
+      sugg_rank_foreach_used (prefix, used_name, &w);
+      sugg_popular_foreach (prefix, popular_name, &w);
+      xfree (w.last);
+    }
+  return sugg_rank_top_take (&top, out);
+}
+
 /* Fill LIST with command-word suggestions for PREFIX (PLEN bytes).
    Uses the LRU result cache keyed on the prefix and the matcher
    generation, so repeated prefixes cost one hash probe. */
@@ -137,7 +230,7 @@ static void
 command_items (sugg_list_t *list, const char *prefix, int plen)
 {
   char key[300];
-  char *raw[SUGG_RAW_MAX];
+  char *raw[SUGG_MAX_ITEMS];
   char *hist[SUGG_HIST_SHOW];
   char **cached;
   char pbuf[280];
@@ -210,30 +303,27 @@ command_items (sugg_list_t *list, const char *prefix, int plen)
   /* The ranked list comes from the result cache, or from the trie, in
      which case it is ranked and stored for the next keystroke with the
      same prefix.  Either way it is the same list, and goes in the same
-     way: these used to be two copies of the loop below. */
-  room = SUGG_MAX_ITEMS - list->count;
+     way: these used to be two copies of the loop below.
+
+     Every name the prefix matches is ranked (best_commands), and only
+     the best are kept.  This used to rank the alphabetically first 512
+     matches, so under a short prefix a command used every day but late
+     in the alphabet could never reach the top.  The cache holds a full
+     popup's worth, whatever the history lines above take this time:
+     add_commands stops when the popup is full, and a list cut to this
+     keystroke's room came back short on the next one. */
   sprintf (key, "C\037%s", pbuf);
   cached = sugg_lru_get (key, sugg_matcher_generation (), &n);
   if (cached)
     {
-      if (n > room)
-	n = room;
       add_commands (list, cached, n, hist, h);
-      for (i = n; cached[i]; i++)
-	xfree (cached[i]);
       xfree (cached);
     }
   else
     {
-      n = sugg_matcher_lookup (pbuf, raw, SUGG_RAW_MAX);
-      /* Ranking may reorder in place; then keep the best. */
-      sugg_rank_sort (raw, n, pbuf);
-      for (i = room; i < n; i++)
-	xfree (raw[i]);
-      if (n > room)
-	n = room;
-      /* The generation may have changed if the lookup rebuilt the
-	 trie; store under the current one. */
+      n = best_commands (pbuf, raw);
+      /* The generation may have changed if the walk rebuilt the trie;
+	 store under the current one. */
       sugg_lru_put (key, sugg_matcher_generation (), raw, n);
       add_commands (list, raw, n, hist, h);
     }
@@ -584,7 +674,7 @@ flag_items (sugg_list_t *list, const char *cmd, const char *line, int as,
       d = universal ? sugg_universal_flag_description (list_of[k])
 		    : sugg_flag_description (cmd, list_of[k]);
       if (d == 0)
-	continue;			/* no real description: do not offer it */
+	continue;			/* no real description: not offered */
       add_item (list, savestring (list_of[k]), SUGG_ICON_TIP, d);
     }
   if (list->count)

@@ -61,7 +61,7 @@ $ gi
   an accepted name is quoted as one shell word.
 - **Ranking.** Suggestions are ordered by exact prefix, then how often you
   used them this session, how recently, a curated popularity tier, and
-  finally alphabetically.
+  finally alphabetically, across every match.
 - **Scrolling.** At most 8 rows are shown, with a scrollbar when there are
   more.
 - **Debounced redraws.** The suggestion list waits for typing to settle

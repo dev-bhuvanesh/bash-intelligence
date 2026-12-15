@@ -236,6 +236,33 @@ ns_key (int ns, const char *s, size_t l, char *buf, size_t bufsize)
   return buf;
 }
 
+/* Public: visit the command names with a recorded use under PREFIX. */
+void
+sugg_rank_foreach_used (const char *prefix, sugg_rank_name_cb_t fn,
+			void *arg)
+{
+  unsigned int i;
+  size_t plen;
+
+  if (fn == 0 || rank_size == 0)
+    return;
+  if (prefix == 0)
+    prefix = "";
+  plen = strlen (prefix);
+  for (i = 0; i < rank_size; i++)
+    {
+      const char *t;
+
+      t = rank_tab[i].name;
+      if (t == 0 || t[0] == RANK_NS_LINE || t[0] == RANK_NS_DIR)
+	continue;
+      if (rank_tab[i].freq == 0 && rank_tab[i].tick == 0)
+	continue;		/* ranks as if never used */
+      if (strncmp (t, prefix, plen) == 0)
+	fn (t, arg);
+    }
+}
+
 /* A line's key ignores the blanks around it. */
 static char *
 line_key (const char *line, char *buf, size_t bufsize)
@@ -447,4 +474,119 @@ sugg_rank_sort (char **names, int n, const char *prefix)
   cmp_prefix = prefix ? prefix : "";
   qsort (names, (size_t)n, sizeof (char *), rank_cmp);
   cmp_prefix = "";
+}
+
+/* ---------------------------------------------------------------- */
+/*		       Bounded selection			    */
+/* ---------------------------------------------------------------- */
+
+/* Negative when A ranks before B: rank_cmp's policy, over keys worked
+   out once per name rather than on every comparison. */
+static int
+top_cmp (const sugg_rank_top_ent_t *a, const sugg_rank_top_ent_t *b)
+{
+  if (a->exact != b->exact)
+    return b->exact - a->exact;
+  if (a->freq != b->freq)
+    return (a->freq > b->freq) ? -1 : 1;
+  if (a->tick != b->tick)
+    return (a->tick > b->tick) ? -1 : 1;
+  if (a->pop != b->pop)
+    return a->pop - b->pop;
+  return strcmp (a->name, b->name);
+}
+
+/* Restore the heap below I: the worst-ranked kept name at the root, so
+   a candidate is judged against it alone. */
+static void
+top_sift_down (sugg_rank_top_t *top, int i)
+{
+  sugg_rank_top_ent_t t;
+  int c;
+
+  for (;;)
+    {
+      c = 2 * i + 1;
+      if (c >= top->count)
+	return;
+      if (c + 1 < top->count && top_cmp (&top->ent[c + 1], &top->ent[c]) > 0)
+	c++;
+      if (top_cmp (&top->ent[c], &top->ent[i]) <= 0)
+	return;
+      t = top->ent[i];
+      top->ent[i] = top->ent[c];
+      top->ent[c] = t;
+      i = c;
+    }
+}
+
+void
+sugg_rank_top_init (sugg_rank_top_t *top, const char *prefix, int max)
+{
+  top->count = 0;
+  top->max = (max < 0) ? 0 : (max > SUGG_RANK_TOP_MAX) ? SUGG_RANK_TOP_MAX
+							: max;
+  top->prefix = prefix ? prefix : "";
+}
+
+void
+sugg_rank_top_add (sugg_rank_top_t *top, const char *name)
+{
+  sugg_rank_top_ent_t c, t;
+  rank_ent_t *e;
+  int i, p;
+
+  if (top->max == 0 || name == 0)
+    return;
+  c.name = (char *)name;
+  c.exact = strcmp (name, top->prefix) == 0;
+  e = rank_find (name, 0);
+  c.freq = e ? e->freq : 0;
+  c.tick = e ? e->tick : 0;
+  c.pop = sugg_cmd_popularity (name);
+
+  if (top->count == top->max)
+    {
+      /* Full: only a name that beats the worst kept one gets in.  The
+	 trie hands names over in byte order, so a name tied with the
+	 worst on everything else loses on the name, and costs nothing. */
+      if (top_cmp (&c, &top->ent[0]) >= 0)
+	return;
+      xfree (top->ent[0].name);
+      c.name = savestring (name);
+      top->ent[0] = c;
+      top_sift_down (top, 0);
+      return;
+    }
+
+  c.name = savestring (name);
+  i = top->count++;
+  top->ent[i] = c;
+  while (i > 0)
+    {
+      p = (i - 1) / 2;
+      if (top_cmp (&top->ent[i], &top->ent[p]) <= 0)
+	break;
+      t = top->ent[i];
+      top->ent[i] = top->ent[p];
+      top->ent[p] = t;
+      i = p;
+    }
+}
+
+int
+sugg_rank_top_take (sugg_rank_top_t *top, char **out)
+{
+  int n, k;
+
+  /* Pop the worst into the last free slot until the heap is empty: OUT
+     ends up best first. */
+  n = top->count;
+  for (k = n - 1; k >= 0; k--)
+    {
+      out[k] = top->ent[0].name;
+      top->ent[0] = top->ent[--top->count];
+      top_sift_down (top, 0);
+    }
+  return n;
 }

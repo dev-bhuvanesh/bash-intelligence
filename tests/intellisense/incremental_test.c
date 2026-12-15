@@ -29,6 +29,9 @@
 #include "suggcache.h"
 #include "prefixidx.h"
 #include "incremental.h"
+#include "pcache.h"
+#include "lazydesc.h"
+#include "sugglayer.h"
 
 /* ---------------- allocation stubs with accounting ---------------- */
 
@@ -1237,6 +1240,83 @@ test_heavy_stress (void)
   CHECK ("stress: no memory leaked", mem_live == 0);
 }
 
+/* ---------------- the layer brought up as one -------------------- */
+
+/* Observers that only take up a slot. */
+#define SLOT_FILLER(fn)							\
+  static void								\
+  fn (int ev, int kind, const char *scope, const char *name,		\
+      const sugg_entry_t *e)						\
+  {									\
+    (void) ev; (void) kind; (void) scope; (void) name; (void) e;	\
+  }
+SLOT_FILLER (filler0)
+SLOT_FILLER (filler1)
+SLOT_FILLER (filler2)
+SLOT_FILLER (filler3)
+SLOT_FILLER (filler4)
+SLOT_FILLER (filler5)
+SLOT_FILLER (filler6)
+SLOT_FILLER (filler7)
+
+static int
+modules_up (void)
+{
+  return sugg_cmddb_ready () + sugg_optdb_ready () + sugg_cache_ready ()
+	 + sugg_index_registry_ready () + sugg_lazy_ready ()
+	 + sugg_incr_ready () + sugg_pcache_ready ();
+}
+
+static void
+test_layer (void)
+{
+  static const sugg_db_event_fn fillers[] =
+    { filler0, filler1, filler2, filler3, filler4, filler5, filler6,
+      filler7 };
+  sugg_layer_config_t cfg;
+  char dir[192];
+  int i;
+
+  printf ("\n-- the layer brought up as one --\n");
+  teardown ();
+  sugg_pcache_shutdown ();
+  sugg_lazy_shutdown ();
+  CHECK ("layer: nothing is up to begin with", modules_up () == 0);
+  CHECK ("layer: up with every default",
+	 sugg_layer_init (0) == 0 && sugg_layer_ready ());
+  CHECK ("layer: ... every module of it, the on-disk cache aside",
+	 modules_up () == 6 && sugg_pcache_ready () == 0 &&
+	 sugg_layer_persistent () == 0);
+  CHECK ("layer: bringing it up again changes nothing",
+	 sugg_layer_init (0) == 0 && modules_up () == 6);
+  sugg_layer_shutdown ();
+  CHECK ("layer: down takes every module down",
+	 sugg_layer_ready () == 0 && modules_up () == 0);
+
+  sprintf (dir, "%s/layer", scratch_base);
+  memset (&cfg, 0, sizeof (cfg));
+  cfg.persistent = 1;
+  cfg.pcache_dir = dir;
+  CHECK ("layer: the on-disk cache when asked for",
+	 sugg_layer_init (&cfg) == 0 && sugg_layer_persistent () &&
+	 modules_up () == 7);
+  sugg_layer_shutdown ();
+  CHECK ("layer: ... and down with the rest", modules_up () == 0);
+
+  /* The index registry needs a slot among the databases' observers. */
+  for (i = 0; i < (int) (sizeof (fillers) / sizeof (fillers[0])); i++)
+    sugg_db_add_observer (fillers[i]);
+  CHECK ("layer: a module that cannot start fails the layer",
+	 sugg_layer_init (0) == -1 && sugg_layer_ready () == 0);
+  CHECK ("layer: ... and the modules that had started are down again",
+	 modules_up () == 0);
+  for (i = 0; i < (int) (sizeof (fillers) / sizeof (fillers[0])); i++)
+    sugg_db_remove_observer (fillers[i]);
+  CHECK ("layer: up once there is room",
+	 sugg_layer_init (0) == 0 && modules_up () == 6);
+  sugg_layer_shutdown ();
+}
+
 int
 main (void)
 {
@@ -1256,6 +1336,7 @@ main (void)
   test_scope_discipline ();
   test_sync_edges ();
   test_heavy_stress ();
+  test_layer ();
 
   rmdir (scratch);
   cleanup_scratch_base ();

@@ -25,7 +25,7 @@ Last full verification pass: **2026-12-09**.
 
 Three things a new session gets wrong most often:
 
-1. **Eleven modules have no callers on purpose.** The Phase 2–7 data,
+1. **Twelve modules have no callers on purpose.** The Phase 2–7 data,
    cache, index and efficiency layers are built, tested and compiled into
    `libreadline.a`, but nothing in `suggestion.c` calls them yet. That is
    the planned state, not dead code. See **W** below before deleting
@@ -107,12 +107,13 @@ Symbols `suggestion.o`/`popup.o` import from the feature:
 `sugg_cmd_description`, `sugg_cmd_is_noise`, `sugg_universal_flag*`,
 `sugg_popup_*`.
 
-### W2. UNWIRED — 11 modules, built and tested, nothing calls them
+### W2. UNWIRED — 12 modules, built and tested, nothing calls them
 
 `suggmodel` (273+157), `dbversion` (82+76), `datastore` (521+161),
 `suggdb` (485+183), `suggcache` (742+241), `pcache` (1215+236),
 `prefixidx` (808+227), `incremental` (920+227), `strpool` (274+87),
-`lazydesc` (407+122), `resultwin` (321+117).
+`lazydesc` (407+122), `resultwin` (321+117), `sugglayer` (189+55), the
+one setup point that brings the rest up in order and backs out whole.
 
 > **Zero callers is the expected state.** Every one of these is in
 > `libreadline.a` and **none has a symbol in the `bash` binary** — that
@@ -281,6 +282,22 @@ characters at every prompt, over whatever was bound. The engine's binding
 of the erase character — DEL on most terminals — has therefore never run:
 BACKSPACE did not end browsing, though the docs said it did. Such a key is
 recognised by `rl_last_func` instead (`rl_rubout` for BACKSPACE).
+
+**D17. The command provider ranks every match, but walks only a
+popup's worth.** *(2026-12-15)* It used to rank the alphabetically first
+512 matches, so under a short prefix a command used daily but late in
+the alphabet never reached the top. Ranking every match through the
+bounded selection (`sugg_rank_top_*`) cost 4.7 ms per cache miss for a
+one-letter prefix on the 50,000-command bench, against 0.29 ms before.
+What makes the walk short: a name that is not the prefix, has no
+recorded use and is not in the popularity table ties with every other
+such name on all but byte order, which is the trie's own order. So the
+walk stops after `SUGG_MAX_ITEMS` names and adds the used and popular
+names past that point, found directly (`sugg_rank_foreach_used`,
+`sugg_popular_foreach`). End to end through `sugg_compute`, a miss now
+costs 0.09-0.24 ms for every prefix, below the old provider's 0.11-0.55.
+If the comparator ever gains a key that is not "used" or "popular",
+this stopping rule has to learn it too.
 
 ---
 

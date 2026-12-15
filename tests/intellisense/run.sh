@@ -54,6 +54,8 @@ INDEX_SRC="lib/readline/prefixidx.c $CACHE_SRC"
 PCACHE_SRC="lib/readline/pcache.c"
 EFFIC_SRC="lib/readline/lazydesc.c lib/readline/resultwin.c"
 INCR_SRC="lib/readline/incremental.c lib/readline/dirstamp.c"
+# The whole layer, brought up as one by sugglayer.c.
+LAYER_SRC="lib/readline/sugglayer.c $INCR_SRC $PCACHE_SRC $EFFIC_SRC"
 
 # The modules on the keystroke path that build without readline.
 UNIT_SRC="\
@@ -123,7 +125,7 @@ suite datalayer  "$CC_TEST" "$here/datalayer_test.c" $DATA_SRC
 suite efficiency "$CC_TEST" "$here/efficiency_test.c" \
 	$EFFIC_SRC $INDEX_SRC $DATA_SRC
 suite incremental "$CC_TEST" "$here/incremental_test.c" \
-	$INCR_SRC $PCACHE_SRC $INDEX_SRC $DATA_SRC
+	$LAYER_SRC $INDEX_SRC $DATA_SRC
 suite lifetime   "$CC_TEST" "$here/lifetime_test.c" $INDEX_SRC $DATA_SRC
 
 # The lifetime suite exists to catch use-after-free, so it also runs

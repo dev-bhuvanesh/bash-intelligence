@@ -16,7 +16,7 @@ sentence around it, and fix the anchor in the same session.
 
 ## 0. The one thing to read before deleting anything
 
-**Eleven modules have no callers, on purpose.** The Phase 2–7 data, cache,
+**Twelve modules have no callers, on purpose.** The Phase 2–7 data, cache,
 index and efficiency layers are built, unit-tested and compiled into
 `libreadline.a`, but nothing in `suggestion.c` calls them yet. That is the
 planned state.
@@ -338,6 +338,7 @@ key press
 | `strpool.c/.h` | 274+87 | interning for repeated strings |
 | `suggmodel.c/.h` | 273+157 | `sugg_entry_t`: one record for every suggestion kind |
 | `dbversion.c/.h` | 82+76 | schema version and compatibility policy |
+| `sugglayer.c/.h` | 189+55 | the layer brought up as one: dependency order, reverse teardown, whole back-out on failure; the integration's single entry point |
 
 They *are* connected to each other (`strpool` ← `suggmodel` ← everything
 else). They are simply not connected to the shell. See
@@ -399,6 +400,7 @@ It is the only dispatch table — there is no `cmd_flag_types[]` or
 | `SUGG_HIST_MIN_USES` | 3 | [histmatch.h:26](../lib/readline/histmatch.h#L26) |
 | `SUGG_FUZZY_MIN_EXACT` | 5 | [fuzzy.h:32](../lib/readline/fuzzy.h#L32) |
 | `SUGG_RANK_MAX_ENTRIES` | 4096 | [ranking.c:58](../lib/readline/ranking.c#L58) |
+| `SUGG_RANK_TOP_MAX` | 128 | [ranking.h:83](../lib/readline/ranking.h#L83) |
 | `CTX_MAX_DEPTH` | 16 | [ctxparse.c:50](../lib/readline/ctxparse.c#L50) |
 | `SUGG_CACHE_DEFAULT_ENTRIES` | 256 | [suggcache.h:67](../lib/readline/suggcache.h#L67) |
 | `SUGG_CACHE_DEFAULT_BYTES` | 512 KiB | [suggcache.h:68](../lib/readline/suggcache.h#L68) |

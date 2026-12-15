@@ -149,11 +149,11 @@ All new, all flat in `lib/readline/`. These twelve are the live path:
 | `suggestion.c/.h` | Engine and readline glue. Redisplay hook, named key commands and their fall-through, accept/preview logic and quoting, the cd browser, debounce, the per-line lifecycle. Everything it knows about the line being edited is one struct (`ls`), dropped whole when a line starts. |
 | `suggprov.c/.h` | The providers: `sugg_compute()` turns a line and a cursor into a candidate list (`sugg_list_t`) — the four modes, the command, directory, file and flag providers, and the argument-word reading they share. No readline or terminal state, so `unit_bench.c` tests it directly. |
 | `ctxparse.c/.h` | Which simple command the cursor is in, and every command word of a kept line for ranking (`sugg_command_words`). Pure functions over the line: no readline or shell state, no allocation. |
-| `matcher.c/.h` | Trie over every `$PATH` executable plus registered builtins/keywords. Slab-allocated, rebuilt when `$PATH` changes or one of its directories does (`sugg_matcher_revalidate()`, once per line). Also `sugg_matcher_foreach()`, a non-allocating enumerator used by fuzzy search. |
+| `matcher.c/.h` | Trie over every `$PATH` executable plus registered builtins/keywords. Slab-allocated, rebuilt when `$PATH` changes or one of its directories does (`sugg_matcher_revalidate()`, once per line). Also `sugg_matcher_foreach()`, a non-allocating enumerator used by the command provider and fuzzy search. |
 | `cache.c/.h` | Directory listing cache keyed by device and inode and validated by `dirstamp.c`, and a generation-checked LRU of complete query results. |
 | `dirstamp.c/.h` | One stamp of a directory — identity, nanosecond times, size — compared field by field; a listing read within two seconds of the directory's last change is re-read on next use. |
 | `histmatch.c/.h` | Promoted command lines from the engine's own session table in `ranking.c`, not the shell's history list. Session-only. |
-| `ranking.c/.h` | Per-session frequency/recency tables (RAM only, bounded at 4,096 entries). Comparator: exact prefix → frequency → recency → global popularity → alphabetical. |
+| `ranking.c/.h` | Per-session frequency/recency tables (RAM only, bounded at 4,096 entries). Comparator: exact prefix → frequency → recency → global popularity → alphabetical; a bounded best-N selection by the same policy (`sugg_rank_top_*`). |
 | `popup.c/.h` | Renderer. Plain VT100/ECMA-48 escapes, one `write(2)` per frame, drawn relative to readline's own edit area — it never queries the terminal. Contains the layout calculator (`compute_layout`), shared by the flat and box themes and kept separate from row rendering, and the one escaping pass every displayed name goes through. |
 | `descriptions.c/.h` | The large data file: 2,256 curated command descriptions, 90 tool-family fallback patterns, a global popularity tier table, flag/subcommand tables for 28 commands, and `cmd_arg_types[]`, what a command takes as its argument (`sugg_arg_type()`). Description and popularity lookups are binary searches over a name-sorted index built on first use. |
 | `fileicons.c/.h` | Extension/filename → icon class, used by file-mode classification; and whether a mount point holds removable media (`removable_roots[]`). |
@@ -161,7 +161,7 @@ All new, all flat in `lib/readline/`. These twelve are the live path:
 
 ### IntelliSense modules — UNWIRED (built, tested, not connected)
 
-Eleven further modules exist under `lib/readline/`. They are compiled
+Twelve further modules exist under `lib/readline/`. They are compiled
 into `libreadline.a` and each has its own test suite, but **nothing in
 `suggestion.c` calls them yet.**
 
@@ -178,6 +178,7 @@ into `libreadline.a` and each has its own test suite, but **nothing in
 | `strpool.c/.h` | Interning for repeated strings (descriptions and owners) |
 | `lazydesc.c/.h` | Deferred, once-only description resolution with negative memoization |
 | `resultwin.c/.h` | Bounded selection of the visible window out of a large result set |
+| `sugglayer.c/.h` | The layer's one setup point: brings every module above up in dependency order and down in reverse, backs out whole when one fails; the on-disk cache is optional. The integration's single entry point |
 
 > **Zero callers is the intended state, not dead code.** The
 > integration phase that connects these to `suggestion.c` has not been
@@ -275,7 +276,9 @@ suites.
   Typed characters are never delayed, and keyboard macros are not
   debounced.
 * **Ranking** — exact prefix, then session frequency, then recency, then
-  a curated global popularity tier, then alphabetical. Every command a
+  a curated global popularity tier, then alphabetical. Every match is
+  ranked, not a first batch: a command used often but late in the
+  alphabet tops even a one-letter prefix. Every command a
   kept line runs counts as a use — `sudo`, `apt` and `grep` in
   `sudo apt update | grep x` — once, when the line runs: accepting a
   suggestion counts nothing. The directory given to a command declaring

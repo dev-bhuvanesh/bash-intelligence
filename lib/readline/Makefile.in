@@ -99,7 +99,7 @@ CSOURCES = $(srcdir)/readline.c $(srcdir)/funmap.c $(srcdir)/keymaps.c \
 	   $(srcdir)/suggmodel.c $(srcdir)/dbversion.c $(srcdir)/datastore.c \
 	   $(srcdir)/suggdb.c $(srcdir)/suggcache.c $(srcdir)/pcache.c \
 	   $(srcdir)/prefixidx.c $(srcdir)/incremental.c $(srcdir)/strpool.c \
-	   $(srcdir)/lazydesc.c $(srcdir)/resultwin.c
+	   $(srcdir)/lazydesc.c $(srcdir)/resultwin.c $(srcdir)/sugglayer.c
 
 # The header files for this library.
 HSOURCES = readline.h rldefs.h chardefs.h keymaps.h history.h histlib.h \
@@ -109,14 +109,16 @@ HSOURCES = readline.h rldefs.h chardefs.h keymaps.h history.h histlib.h \
 	   suggestion.h matcher.h cache.h ranking.h popup.h histmatch.h fileicons.h fuzzy.h \
 	   descriptions.h dirstamp.h ctxparse.h suggprov.h \
 	   suggmodel.h dbversion.h datastore.h suggdb.h suggcache.h pcache.h \
-	   prefixidx.h incremental.h strpool.h lazydesc.h resultwin.h
+	   prefixidx.h incremental.h strpool.h lazydesc.h resultwin.h \
+	   sugglayer.h
 
 HISTOBJ = history.o histexpand.o histfile.o histsearch.o shell.o savestring.o \
 	  mbutil.o
 TILDEOBJ = tilde.o
 COLORSOBJ = colors.o parse-colors.o
 SUGGOBJ = suggestion.o matcher.o cache.o ranking.o popup.o histmatch.o descriptions.o fileicons.o fuzzy.o dirstamp.o ctxparse.o suggprov.o \
-	  suggmodel.o dbversion.o datastore.o suggdb.o suggcache.o pcache.o prefixidx.o incremental.o strpool.o lazydesc.o resultwin.o
+	  suggmodel.o dbversion.o datastore.o suggdb.o suggcache.o pcache.o prefixidx.o incremental.o strpool.o lazydesc.o resultwin.o \
+	  sugglayer.o
 OBJECTS = readline.o vi_mode.o funmap.o keymaps.o parens.o search.o \
 	  rltty.o complete.o bind.o isearch.o display.o signals.o \
 	  util.o kill.o undo.o macro.o input.o callback.o terminal.o \
@@ -429,6 +431,9 @@ strpool.o: strpool.c strpool.h xmalloc.h ${BUILD_DIR}/config.h
 lazydesc.o: lazydesc.c lazydesc.h strpool.h xmalloc.h ${BUILD_DIR}/config.h
 resultwin.o: resultwin.c resultwin.h prefixidx.h suggmodel.h xmalloc.h
 resultwin.o: ${BUILD_DIR}/config.h
+sugglayer.o: sugglayer.c sugglayer.h suggdb.h suggcache.h prefixidx.h
+sugglayer.o: lazydesc.h resultwin.h pcache.h incremental.h suggmodel.h datastore.h
+sugglayer.o: ${BUILD_DIR}/config.h
 suggmodel.o: strpool.h
 prefixidx.o: xmalloc.h ${BUILD_DIR}/config.h
 compat.o: compat.c

@@ -465,6 +465,8 @@ lib/readline/lazydesc.c	f
 lib/readline/lazydesc.h	f
 lib/readline/resultwin.c	f
 lib/readline/resultwin.h	f
+lib/readline/sugglayer.c	f
+lib/readline/sugglayer.h	f
 lib/readline/doc/Makefile	f
 lib/readline/doc/version.texi	f
 lib/readline/doc/rlman.texi	f

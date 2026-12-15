@@ -30,6 +30,15 @@ extern void sugg_rank_note_use (const char *name);
 extern void sugg_rank_stats (const char *name, unsigned int *freq,
 			     unsigned int *tick);
 
+/* Call FN (NAME, ARG) for every command name with a recorded use that
+   starts with PREFIX, in no particular order.  Directories and whole
+   lines are not command names and are never visited.  Only these
+   names, and the curated popular ones, can rank ahead of byte order;
+   the command provider relies on that to stop its walk early. */
+typedef void (*sugg_rank_name_cb_t) (const char *name, void *arg);
+extern void sugg_rank_foreach_used (const char *prefix,
+				    sugg_rank_name_cb_t fn, void *arg);
+
 /* The same for a directory, by its basename: the one given to a command
    that takes a directory (cd DIR), counted apart from command names so
    a directory and a command that share a name never rank each other. */
@@ -63,6 +72,40 @@ extern int sugg_rank_lines (const char *prefix, int plen,
      4. the curated popularity tier (sugg_cmd_popularity),
      5. ascending byte order.  */
 extern void sugg_rank_sort (char **names, int n, const char *prefix);
+
+/* The best of any number of names by the same policy, in storage for
+   only the ones kept.  Offer sugg_rank_top_add every name that could
+   make the list, not a capped first batch: ranking only the
+   alphabetically first 512 matches, as the popup used to, meant a
+   command used every day but late in the alphabet could never reach the
+   top under a short prefix.  A name is copied only while it is among
+   the best MAX (at most SUGG_RANK_TOP_MAX).  Nothing here is persisted. */
+#define SUGG_RANK_TOP_MAX	128
+
+typedef struct sugg_rank_top_ent
+{
+  char *name;			/* malloc'd copy */
+  int exact;			/* the name is the prefix itself */
+  unsigned int freq, tick;	/* session use, as sugg_rank_stats */
+  int pop;			/* curated popularity tier */
+}
+sugg_rank_top_ent_t;
+
+typedef struct sugg_rank_top
+{
+  sugg_rank_top_ent_t ent[SUGG_RANK_TOP_MAX];	/* a heap, worst at [0] */
+  int count, max;
+  const char *prefix;
+}
+sugg_rank_top_t;
+
+extern void sugg_rank_top_init (sugg_rank_top_t *top, const char *prefix,
+				int max);
+extern void sugg_rank_top_add (sugg_rank_top_t *top, const char *name);
+
+/* Move the kept names into OUT, best first, and return how many; the
+   caller owns them, and TOP is empty again. */
+extern int sugg_rank_top_take (sugg_rank_top_t *top, char **out);
 
 /* How many names and lines the session tables hold.  Bounded: past a
    fixed limit the one-off and least recently used entries are dropped,

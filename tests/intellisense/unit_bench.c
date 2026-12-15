@@ -610,6 +610,69 @@ test_ranking_bounded (void)
 	 sugg_rank_line_uses ("zzline 19999") == 1);
 }
 
+/* The bounded selection keeps exactly what a full sort would put first,
+   in the same order. */
+static void
+test_rank_top (void)
+{
+  static sugg_rank_top_t top;
+  char *all[300], *kept[SUGG_RANK_TOP_MAX], name[32];
+  int i, n, same;
+
+  sugg_rank_top_init (&top, "zt", 3);
+  sugg_rank_top_add (&top, "zta");
+  sugg_rank_top_add (&top, "ztb");
+  sugg_rank_top_add (&top, "ztc");
+  sugg_rank_top_add (&top, "ztd");
+  sugg_rank_top_add (&top, "zte");
+  sugg_rank_note_use ("zte");
+  sugg_rank_note_use ("zte");
+  sugg_rank_note_use ("ztd");
+  n = sugg_rank_top_take (&top, kept);
+  CHECK ("rank top: unused names in byte order, MAX kept",
+	 n == 3 && strcmp (kept[0], "zta") == 0 &&
+	 strcmp (kept[1], "ztb") == 0 && strcmp (kept[2], "ztc") == 0);
+  free_vec (kept, n);
+
+  sugg_rank_top_init (&top, "ztc", 3);
+  sugg_rank_top_add (&top, "zta");
+  sugg_rank_top_add (&top, "ztb");
+  sugg_rank_top_add (&top, "ztc");
+  sugg_rank_top_add (&top, "ztd");
+  sugg_rank_top_add (&top, "zte");
+  n = sugg_rank_top_take (&top, kept);
+  CHECK ("rank top: the exact name, then the most used, offered last",
+	 n == 3 && strcmp (kept[0], "ztc") == 0 &&
+	 strcmp (kept[1], "zte") == 0 && strcmp (kept[2], "ztd") == 0);
+  free_vec (kept, n);
+  CHECK ("rank top: taking empties the selection",
+	 sugg_rank_top_take (&top, kept) == 0);
+
+  /* 300 names, a spread of uses: the selection must equal the first 128
+     of a full sort. */
+  for (i = 0; i < 300; i++)
+    {
+      sprintf (name, "zts%03d", (i * 7) % 300);
+      all[i] = strcpy ((char *) xmalloc (strlen (name) + 1), name);
+      if (i % 11 == 0)
+	sugg_rank_note_use (name);
+      if (i % 23 == 0)
+	sugg_rank_note_use (name);
+    }
+  sugg_rank_top_init (&top, "zts", SUGG_RANK_TOP_MAX);
+  for (i = 0; i < 300; i++)
+    sugg_rank_top_add (&top, all[i]);
+  n = sugg_rank_top_take (&top, kept);
+  sugg_rank_sort (all, 300, "zts");
+  same = n == SUGG_RANK_TOP_MAX;
+  for (i = 0; same && i < n; i++)
+    same = strcmp (kept[i], all[i]) == 0;
+  CHECK ("rank top: the same names, in the same order, as a full sort",
+	 same);
+  free_vec (kept, n);
+  free_vec (all, 300);
+}
+
 /* ------------------------ descriptions --------------------------- */
 
 #define DESC_IS(cmd, want) \
@@ -729,6 +792,17 @@ test_fuzzy_lookup (void)
 
 /* ----------------- benchmark: 50,000 commands -------------------- */
 
+static int bench_offered;
+
+static int
+bench_offer (const char *name, int len, void *arg)
+{
+  (void)len;
+  bench_offered++;
+  sugg_rank_top_add ((sugg_rank_top_t *)arg, name);
+  return 0;
+}
+
 static void
 bench_50k (void)
 {
@@ -782,6 +856,67 @@ bench_50k (void)
 	  "(%.4f ms) per keystroke [%d results total]\n",
 	  per, per / 1e6, total);
   CHECK ("bench: lookup under 1 ms per keystroke", per < 1e6);
+
+  /* A cache miss in the command provider: rank the matches and keep a
+     popup's worth.  Three ways: the alphabetically first 512 sorted (how
+     it used to be), every match offered to the bounded selection, and
+     the provider as it is - a popup's worth in byte order plus the used
+     and popular names past it - measured end to end through
+     sugg_compute with the result cache emptied first. */
+  {
+    static const char *mp[] = { "c", "cmd04", "cmd049", "cmd0499" };
+    static sugg_rank_top_t top;
+    static sugg_list_t bl;
+    char *kept[SUGG_RANK_TOP_MAX];
+    double old_us, all_us, prov_us, worst;
+    int rounds, m;
+
+    sugg_rank_note_use ("cmd049999");	/* late in the alphabet */
+    worst = 0;
+    for (i = 0; i < (int)(sizeof (mp) / sizeof (*mp)); i++)
+      {
+	rounds = (i == 0) ? 20 : 500;
+	t0 = now_ns ();
+	for (r = 0; r < rounds; r++)
+	  {
+	    n = sugg_matcher_lookup (mp[i], out, 512);
+	    sugg_rank_sort (out, n, mp[i]);
+	    free_vec (out, n);
+	  }
+	old_us = (now_ns () - t0) / rounds / 1e3;
+	bench_offered = 0;
+	t0 = now_ns ();
+	for (r = 0; r < rounds; r++)
+	  {
+	    sugg_rank_top_init (&top, mp[i], SUGG_MAX_ITEMS);
+	    sugg_matcher_foreach (mp[i], bench_offer, &top);
+	    m = sugg_rank_top_take (&top, kept);
+	    free_vec (kept, m);
+	  }
+	all_us = (now_ns () - t0) / rounds / 1e3;
+	t0 = now_ns ();
+	for (r = 0; r < rounds; r++)
+	  {
+	    sugg_lru_flush ();
+	    sugg_list_clear (&bl);
+	    sugg_compute (mp[i], (int) strlen (mp[i]), (int) strlen (mp[i]),
+			  &bl);
+	  }
+	prov_us = (now_ns () - t0) / rounds / 1e3;
+	if (prov_us > worst)
+	  worst = prov_us;
+	printf ("provider miss, %5d matches for %-8s first 512 sorted "
+		"%7.1f us; all ranked %7.1f us; provider %6.1f us\n",
+		bench_offered / rounds, mp[i], old_us, all_us, prov_us);
+	if (i == 0)
+	  CHECK ("bench: a late, used command tops a one-letter prefix",
+		 bl.count == SUGG_MAX_ITEMS &&
+		 strcmp (bl.items[0].text, "cmd049999") == 0);
+      }
+    sugg_list_clear (&bl);
+    CHECK ("bench: provider cache miss under 1 ms on 50,000 commands",
+	   worst < 1e3);
+  }
 
   /* Directory-cache hit cost. */
   {
@@ -1190,6 +1325,25 @@ test_compute (void)
   CHECK ("providers: ... for the command under the cursor",
 	 plist.mode == SUGG_MODE_CMD && plist.count == 1 &&
 	 offered ("zzcomp_two") && plist.region_start == 16);
+  /* More matches than any fixed first batch: the most used is found
+     wherever it falls in the alphabet. */
+  {
+    char nm[32];
+    int k;
+
+    for (k = 0; k < 700; k++)
+      {
+	sprintf (nm, "zzr%03d", k);
+	sugg_matcher_add (nm);
+      }
+    sugg_rank_note_use ("zzr699");
+    sugg_rank_note_use ("zzr699");
+    compute ("zzr");
+    CHECK ("providers: ranked across every match, not the first 512",
+	   plist.mode == SUGG_MODE_CMD && plist.count == SUGG_MAX_ITEMS &&
+	   strcmp (plist.items[0].text, "zzr699") == 0 &&
+	   strcmp (plist.items[1].text, "zzr000") == 0);
+  }
   compute ("echo \"zzcomp");
   CHECK ("providers: nothing inside a quoted string",
 	 plist.mode == SUGG_MODE_NONE && plist.count == 0);
@@ -1512,6 +1666,7 @@ main (void)
   test_ranking ();
   test_ranking_dirs ();
   test_ranking_bounded ();
+  test_rank_top ();
   test_fuzzy_distance ();
   test_fuzzy_lookup ();
   test_descriptions ();

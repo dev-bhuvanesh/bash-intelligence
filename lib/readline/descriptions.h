@@ -64,6 +64,13 @@ extern const char *sugg_cmd_description (const char *cmd);
    typed something) still takes priority over this. */
 extern int sugg_cmd_popularity (const char *name);
 
+/* Call FN (NAME, ARG) for every name in the popularity table that
+   starts with PREFIX.  With the names that have a recorded use, these
+   are the only ones that rank ahead of byte order. */
+typedef void (*sugg_popular_cb_t) (const char *name, void *arg);
+extern void sugg_popular_foreach (const char *prefix, sugg_popular_cb_t fn,
+				  void *arg);
+
 /* Non-zero when NAME is an internal/non-interactive helper binary
    (a tracing tool's compiled helper, a toolchain wrapper, ...) that
    should never appear in the popup, regardless of how it ranks. */

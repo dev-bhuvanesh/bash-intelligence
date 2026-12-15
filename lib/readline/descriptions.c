@@ -2490,6 +2490,24 @@ sugg_cmd_popularity (const char *name)
   return e ? e->tier : SUGG_POPULARITY_UNKNOWN;
 }
 
+/* Public: visit the popular names under PREFIX.  A linear pass: the
+   table has about a hundred rows. */
+void
+sugg_popular_foreach (const char *prefix, sugg_popular_cb_t fn, void *arg)
+{
+  size_t plen;
+  int n;
+
+  if (fn == 0)
+    return;
+  if (prefix == 0)
+    prefix = "";
+  plen = strlen (prefix);
+  for (n = 0; popularity[n].cmd; n++)
+    if (strncmp (popularity[n].cmd, prefix, plen) == 0)
+      fn (popularity[n].cmd, arg);
+}
+
 /* ------------------------------------------------------------------ */
 /*	   Filtering internal/non-interactive helper binaries	      */
 /* ------------------------------------------------------------------ */

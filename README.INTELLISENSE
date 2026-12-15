@@ -260,11 +260,14 @@ keystroke.  All are under lib/readline/, isolated from existing code:
   ranking.c/.h     per-session frequency/recency table (FNV-1a hash,
                    open addressing) and the ranking comparator:
                    exact prefix > frequency > recency > popularity >
-                   alphabetical.  RAM only, and bounded: at 4,096
-                   entries it keeps the better half.  Every command a
-                   kept line runs counts as a use (sudo, apt and grep
-                   in "sudo apt update | grep x"), once, when the line
-                   runs; accepting a suggestion counts nothing.  The
+                   alphabetical, applied to every match rather than a
+                   first batch, so a command used often but late in
+                   the alphabet tops even a one-letter prefix.  RAM
+                   only, and bounded: at 4,096 entries it keeps the
+                   better half.  Every command a kept line runs
+                   counts as a use (sudo, apt and grep in "sudo apt
+                   update | grep x"), once, when the line runs;
+                   accepting a suggestion counts nothing.  The
                    directory given to cd or pushd counts too, its
                    quotes removed, under counters of its own, so a
                    directory and a command that share a name never
@@ -334,6 +337,7 @@ yet.  The integration phase that connects them has not happened.
   strpool.c/.h     shared storage for repeated strings
   lazydesc.c/.h    deferred, once-only description resolution
   resultwin.c/.h   bounded retrieval of the visible result window
+  sugglayer.c/.h   the layer brought up and taken down as one
 
 >>> These modules having no callers is expected and intentional.  It
 >>> is NOT evidence that they are dead.  Do not delete, rename or
