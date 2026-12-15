@@ -375,9 +375,11 @@ Do not reintroduce per-suite lists.
 answers `ESC[6n`; it records whether one was ever sent and asserts none
 was. Count popup redraws by counting the `FRAME` sequence.
 
-**T4. `unit_bench.c` covers the Phase-0 data modules, `dirstamp` and
-`ctxparse`.** `suggestion.c` and `popup.c` are exercised only through the
-pty suite — weight manual checking accordingly when changing them.
+**T4. `unit_bench.c` covers the Phase-0 data modules, `dirstamp`,
+`ctxparse` and, since the providers left `suggestion.c` (2026-12-15),
+`suggprov`'s `sugg_compute()`.** `suggestion.c` (now readline glue only)
+and `popup.c` are exercised only through the pty suite — weight manual
+checking accordingly when changing them.
 
 **T5. `run.sh` used to stop at the first failure.** It ran under `set -e`,
 so in cloud containers (where a few checks failed for environmental

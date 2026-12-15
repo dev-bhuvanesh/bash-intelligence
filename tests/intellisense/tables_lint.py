@@ -113,8 +113,11 @@ def main():
     pop = re.findall(r"\{\s*%s,\s*(\d+)\s*\}" % STR, table(src, "popularity"))
     check("popularity: no name listed twice", dups([p[0] for p in pop]))
 
+    # File-scope tables only: the universal option table is local to
+    # sugg_universal_flag_description and is reached from no command.
     flag_tables = re.findall(
-        r"static const flag_desc_ent_t (\w+)\[\] =\s*\{(.*?)\n\};", src, re.S)
+        r"^static const flag_desc_ent_t (\w+)\[\] =\s*\{(.*?)\n\};",
+        src, re.S | re.M)
     check("flag tables: found (%d)" % len(flag_tables),
           [] if len(flag_tables) > 10 else ["only %d parsed" % len(flag_tables)])
     probs = []

@@ -77,6 +77,15 @@ What it does
   quotes it: "my file.txt" stays one argument, and a name containing
   ";" is never run.
 
+* Arguments are read the way the shell reads them.  A blank that is
+  escaped or quoted belongs to the argument, so "vim my\ f" offers
+  "my file.txt" rather than the f* files, and a quoted directory part
+  is followed: under cd "src"/my the menu lists src's entries.  Such
+  an argument is replaced whole when a name is accepted, written back
+  quoted as one word.  Options before cd's directory ("cd -P ") are
+  passed over.  An argument holding $, a backquote, a glob character
+  or an open quote is left to TAB completion.
+
 * A built-in cheat sheet: after a common command's name (ls, rm, cp,
   grep, tar, git, apt, systemctl and many more), the menu offers its
   flags and subcommands with real descriptions.  Typing '-' after a
@@ -215,10 +224,18 @@ keystroke.  All are under lib/readline/, isolated from existing code:
                    so the menu is recomputed after readline repaints
                    the line; installs named key commands that run
                    whatever the key was bound to before when no menu is
-                   visible; owns the four modes, the debounce, inline
+                   visible; owns the debounce, the cd browser, inline
                    preview, quoting of inserted names, and the per-line
                    lifecycle (state reset as each line begins, the menu
                    erased whenever readline gives up the terminal).
+  suggprov.c/.h    the providers: from the line and the cursor to the
+                   candidate list.  Picks one of the four modes and
+                   fills it with commands, directories, files or flags.
+                   Reads the argument under the cursor as the shell
+                   reads words, so a quoted or escaped blank stays in
+                   it ("vim my\ f" offers "my file.txt"; such an argument
+                   is replaced whole, quoted as one word).  Touches no
+                   readline state, so it is unit-tested directly.
   ctxparse.c/.h    which simple command the cursor is in: quotes,
                    comments, substitutions, separators, assignments and
                    prefix words such as sudo.  Pure; no allocation.

@@ -301,15 +301,18 @@ key press
             ├─ input queued or arriving within the settle window
             │     → return; the request stays outstanding
             └─ settled → compute_items() → sugg_popup_draw()
-                  └─ sugg_parse_context(): which command the cursor is in
+                  └─ sugg_compute()  [suggprov.c]: the line and cursor in,
+                     the candidate list out; no readline state
+                        └─ sugg_parse_context(): which command the cursor is in
 ```
 
-### 5.1 ACTIVE — 11 modules in the live path
+### 5.1 ACTIVE — 12 modules in the live path
 
 | File | Lines (c+h) | Responsibility |
 |---|---|---|
-| `suggestion.c/.h` | 2459+112 | engine and readline glue: redisplay hook, four modes, `cmd_arg_types[]`, named bindings and their fall-through, accept/preview and quoting, debounce, per-line lifecycle |
-| `descriptions.c/.h` | 3146+95 | 2,256 command descriptions, 90 family patterns, popularity tiers, flag tables for 28 commands, and their name-sorted indexes. Static data only |
+| `suggestion.c/.h` | 2459+112 | engine and readline glue: redisplay hook, named bindings and their fall-through, accept/preview and quoting, the cd browser, debounce, per-line lifecycle; all per-line state in one struct, `ls`, dropped whole by `line_reset()` |
+| `descriptions.c/.h` | 3146+95 | 2,256 command descriptions, 90 family patterns, popularity tiers, flag tables for 28 commands, their name-sorted indexes, and `cmd_arg_types[]`. Static data only |
+| `suggprov.c/.h` | 663+78 | the providers: `sugg_compute()` from a line and a cursor to a `sugg_list_t` — the four modes, the command, directory, file and flag providers, the shell-word reading of the argument; no readline state, unit-tested |
 | `popup.c/.h` | 1356+75 | renderer: plain VT100/ECMA-48, one `write(2)` per frame, no terminal queries, layout, scrollbar, escaping of displayed names |
 | `matcher.c/.h` | 577+66 | trie over `$PATH` plus registered builtins/keywords; rebuilt when `$PATH` or one of its directories changes |
 | `ctxparse.c/.h` | 494+70 | which simple command the cursor is in, and every command word of a kept line for ranking; pure, no allocation |
@@ -356,7 +359,7 @@ else). They are simply not connected to the shell. See
   directory-like class (`sugg_icon_dir_p()`, `fileicons.c`), a trailing
   `/`.
 
-### Modes — [suggestion.c:80-84](../lib/readline/suggestion.c#L80-L84)
+### Modes — [suggprov.h:27-31](../lib/readline/suggprov.h#L27-L31)
 
 | Mode | Value | Trigger | Provider |
 |---|---|---|---|
@@ -372,15 +375,15 @@ not the line's first word. There are **four** modes plus NONE. There is no
 `SUGG_MODE_LIST`, and no `sysprov.c` — neither has ever existed in this
 tree.
 
-### Argument types — [suggestion.c:87-89](../lib/readline/suggestion.c#L87-L89)
+### Argument types — [descriptions.h:98-100](../lib/readline/descriptions.h#L98-L100)
 
 `SUGG_ARG_NONE` (0) · `SUGG_ARG_DIR` (1) · `SUGG_ARG_FILE` (2). Three, not
 four; there is no `SUGG_ARG_FILE_ONLY`.
 
 What a command "expects" is **data, not code**: `cmd_arg_types[]`
-([suggestion.c:711](../lib/readline/suggestion.c#L711)) maps a name to a
+([descriptions.c:3173](../lib/readline/descriptions.c#L3173)) maps a name to a
 type; `sugg_arg_type()`
-([suggestion.c:740](../lib/readline/suggestion.c#L740)) is the only lookup.
+([descriptions.c:3202](../lib/readline/descriptions.c#L3202)) is the only lookup.
 It is the only dispatch table — there is no `cmd_flag_types[]` or
 `cmd_sub_types[]`.
 
@@ -460,7 +463,7 @@ Backends: `PKG_APT`, `PKG_DNF`, `PKG_YUM`, `PKG_PACMAN`, `PKG_ZYPPER`,
 One table row. Do not add a branch.
 
 ```c
-/* suggestion.c, cmd_arg_types[] ~line 711 */
+/* descriptions.c, cmd_arg_types[] ~line 3173 */
 { "mycmd", SUGG_ARG_DIR },      /* or SUGG_ARG_FILE */
 ```
 

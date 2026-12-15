@@ -30,6 +30,7 @@
 #include "fileicons.h"
 #include "descriptions.h"
 #include "ctxparse.h"
+#include "suggprov.h"
 
 /* ---------------- allocation stubs with accounting ---------------- */
 
@@ -91,6 +92,22 @@ sh_get_env_value (const char *name)
   if (strcmp (name, "PATH") == 0)
     return (char *)fake_path;
   return getenv (name);
+}
+
+/* tilde_expand stub: "~" and "~/..." against $HOME, which is all the
+   providers ask of it. */
+char *
+tilde_expand (const char *s)
+{
+  const char *home = getenv ("HOME");
+  char *r;
+
+  if (s[0] != '~' || (s[1] != '\0' && s[1] != '/') || home == 0)
+    home = "", s--;
+  r = (char *) xmalloc (strlen (home) + strlen (s) + 1);
+  strcpy (r, home);
+  strcat (r, s + 1);
+  return r;
 }
 
 /* --------------------------- helpers ------------------------------ */
@@ -1078,6 +1095,234 @@ cmp_word (const void *a, const void *b)
 }
 
 /* The value of a shell word, quoting removed. */
+/* ---- the providers: what the popup offers for a line --------------- */
+
+static sugg_list_t plist;
+
+static void
+compute (const char *line)
+{
+  sugg_list_clear (&plist);
+  sugg_compute (line, (int) strlen (line), (int) strlen (line), &plist);
+}
+
+static int
+offered (const char *name)
+{
+  int i;
+
+  for (i = 0; i < plist.count; i++)
+    if (strcmp (plist.items[i].text, name) == 0)
+      return 1;
+  return 0;
+}
+
+/* Every item shown is one of NAMES (a NULL-terminated list), and all of
+   them are shown. */
+static int
+offered_exactly (const char *const *names)
+{
+  int i, n;
+
+  for (n = 0; names[n]; n++)
+    if (offered (names[n]) == 0)
+      return 0;
+  if (plist.count != n)
+    return 0;
+  for (i = 0; i < plist.count; i++)
+    {
+      for (n = 0; names[n]; n++)
+	if (strcmp (plist.items[i].text, names[n]) == 0)
+	  break;
+      if (names[n] == 0)
+	return 0;
+    }
+  return 1;
+}
+
+static void
+test_compute (void)
+{
+  static const char *const just_src[] = { "src", 0 };
+  static const char *const my_dir[] = { "my dir", 0 };
+  static const char *const my_sub[] = { "my sub", 0 };
+  static const char *const my_file[] = { "my file.txt", 0 };
+  static const char *const alpha[] = { "alpha", 0 };
+  static const char *const notes[] = { "notes.txt", 0 };
+  char cwd[2048];
+  const char *oldhome;
+  int i, dirs_lead, ok;
+
+  printf ("\n-- providers: what the popup offers --\n");
+  mk_dir ("pc");
+  mk_dir ("pc/alpha");
+  mk_dir ("pc/beta");
+  mk_dir ("pc/my dir");
+  mk_dir ("pc/.hidden");
+  mk_dir ("pc/src");
+  mk_dir ("pc/src/inner");
+  mk_dir ("pc/src/my sub");
+  mk_file ("pc/notes.txt", 0644);
+  mk_file ("pc/my file.txt", 0644);
+  mk_file ("pc/main.c", 0644);
+  if (getcwd (cwd, sizeof (cwd)) == 0 || chdir (U ("pc")) != 0)
+    {
+      CHECK ("providers: enter the fixture directory", 0);
+      return;
+    }
+  oldhome = getenv ("HOME");
+  setenv ("HOME", U ("pc"), 1);
+
+  fake_path = "";
+  sugg_matcher_invalidate ();
+  sugg_matcher_add ("zzcomp_one");
+  sugg_matcher_add ("zzcomp_two");
+  sugg_matcher_add ("cd");
+  sugg_matcher_add ("cat");
+  sugg_matcher_add ("ls");
+
+  compute ("zzcomp");
+  CHECK ("providers: the command word offers commands",
+	 plist.mode == SUGG_MODE_CMD && plist.count == 2 &&
+	 offered ("zzcomp_one") && offered ("zzcomp_two") &&
+	 plist.region_start == 0 && plist.anchor_cols == 6);
+  compute ("cat notes.txt | zzcomp_t");
+  CHECK ("providers: ... for the command under the cursor",
+	 plist.mode == SUGG_MODE_CMD && plist.count == 1 &&
+	 offered ("zzcomp_two") && plist.region_start == 16);
+  compute ("echo \"zzcomp");
+  CHECK ("providers: nothing inside a quoted string",
+	 plist.mode == SUGG_MODE_NONE && plist.count == 0);
+
+  compute ("cd ");
+  CHECK ("providers: cd offers directories, \"..\" first",
+	 plist.mode == SUGG_MODE_CD && plist.count == 5 &&
+	 strcmp (plist.items[0].text, "..") == 0 && offered ("alpha") &&
+	 offered ("my dir") && offered ("src") && offered ("beta"));
+  CHECK ("providers: ... no files, no hidden directories",
+	 offered ("notes.txt") == 0 && offered (".hidden") == 0);
+  CHECK ("providers: ... listing the current directory",
+	 plist.dirpath && strcmp (plist.dirpath, ".") == 0 &&
+	 plist.keep && plist.keep[0] == '\0' && plist.region_start == 3);
+  compute ("cd sr");
+  CHECK ("providers: cd filters by what is typed",
+	 plist.mode == SUGG_MODE_CD && offered_exactly (just_src));
+  compute ("cd src/");
+  CHECK ("providers: cd lists below a '/', replacing after it",
+	 plist.mode == SUGG_MODE_CD && offered ("inner") &&
+	 offered ("my sub") && plist.region_start == 7 &&
+	 strcmp (plist.dirpath, "src/") == 0 && plist.keep[0] == '\0');
+  compute ("cd ~/s");
+  CHECK ("providers: cd expands a leading ~",
+	 plist.mode == SUGG_MODE_CD && offered_exactly (just_src) &&
+	 plist.region_start == 5);
+  compute ("cd -P al");
+  CHECK ("providers: an option before the directory is no argument",
+	 plist.mode == SUGG_MODE_CD && offered_exactly (alpha));
+  compute ("cd alpha ");
+  CHECK ("providers: nothing for a second directory",
+	 plist.mode == SUGG_MODE_NONE);
+  compute ("cd $HOME/");
+  CHECK ("providers: nothing for a directory only the shell can name",
+	 plist.mode == SUGG_MODE_NONE);
+  sugg_list_clear (&plist);
+  sugg_compute ("cd  alpha", 9, 3, &plist);
+  CHECK ("providers: nothing in the blanks before an argument",
+	 plist.mode == SUGG_MODE_NONE);
+
+  /* A blank inside an argument is part of it: the argument starts at
+     the word, not at the blank. */
+  compute ("cd my\\ d");
+  CHECK ("providers: an escaped blank is inside the argument",
+	 plist.mode == SUGG_MODE_CD && offered_exactly (my_dir) &&
+	 plist.region_start == 3 && plist.keep[0] == '\0');
+  compute ("cd \"src\"/my");
+  CHECK ("providers: a quoted directory part is kept and replaced whole",
+	 plist.mode == SUGG_MODE_CD && offered_exactly (my_sub) &&
+	 plist.region_start == 3 && strcmp (plist.keep, "src/") == 0 &&
+	 strcmp (plist.dirpath, "src/") == 0);
+  compute ("cd src/my\\ s");
+  CHECK ("providers: ... and so is an escaped one",
+	 plist.mode == SUGG_MODE_CD && offered_exactly (my_sub) &&
+	 plist.region_start == 3 && strcmp (plist.keep, "src/") == 0);
+  compute ("cd \"my d");
+  CHECK ("providers: nothing while a quote is open",
+	 plist.mode == SUGG_MODE_NONE);
+  sugg_list_clear (&plist);
+  sugg_compute ("cd my\\ dir", 10, 7, &plist);
+  CHECK ("providers: nothing for a quoted word the cursor is inside",
+	 plist.mode == SUGG_MODE_NONE);
+
+  compute ("cat ");
+  dirs_lead = plist.count > 4;
+  for (i = 0; dirs_lead && i < plist.count; i++)
+    if ((i < 4) != (sugg_icon_dir_p (plist.items[i].icon) != 0))
+      dirs_lead = 0;
+  CHECK ("providers: a file argument offers directories, then files",
+	 plist.mode == SUGG_MODE_FILE && plist.count == 7 && dirs_lead &&
+	 offered ("notes.txt") && offered ("main.c") &&
+	 offered ("..") == 0);
+  compute ("cat my\\ f");
+  CHECK ("providers: a file name with an escaped blank",
+	 plist.mode == SUGG_MODE_FILE && offered_exactly (my_file) &&
+	 plist.region_start == 4);
+  compute ("cat > no");
+  CHECK ("providers: a redirection's target is a file argument",
+	 plist.mode == SUGG_MODE_FILE && offered_exactly (notes) &&
+	 plist.region_start == 6);
+  compute ("cat src/my");
+  CHECK ("providers: a file argument below a '/'",
+	 plist.mode == SUGG_MODE_FILE && offered_exactly (my_sub) &&
+	 plist.region_start == 8);
+
+  compute ("ls -");
+  ok = plist.mode == SUGG_MODE_ARG && plist.count > 3;
+  for (i = 0; ok && i < plist.count; i++)
+    if (plist.items[i].text[0] != '-' || plist.items[i].desc == 0)
+      ok = 0;
+  CHECK ("providers: flags, each with its description", ok);
+  compute ("zzcomp_one --");
+  CHECK ("providers: an unknown command gets the universal options",
+	 plist.mode == SUGG_MODE_ARG && offered ("--help"));
+  compute ("zzcomp_one x");
+  CHECK ("providers: an unknown command's argument gets nothing",
+	 plist.mode == SUGG_MODE_NONE);
+
+  sugg_list_clear (&plist);
+  CHECK ("providers: a cleared list is empty",
+	 plist.count == 0 && plist.mode == SUGG_MODE_NONE &&
+	 plist.dirpath == 0 && plist.keep == 0);
+
+  /* Steady state: the caches are warm, as they are from the second
+     keystroke of a word on. */
+  {
+    static const char *const lines[] = { "zzcomp", "cd ", "cat ", "ls -" };
+    double t0, per;
+    int k, r;
+
+    for (k = 0; k < 4; k++)
+      {
+	char name[160];
+
+	t0 = now_ns ();
+	for (r = 0; r < 2000; r++)
+	  compute (lines[k]);
+	per = (now_ns () - t0) / 2000 / 1000.0;
+	sprintf (name, "providers: \"%s\" computed in %.2f us "
+		 "(under 1 ms)", lines[k], per);
+	CHECK (name, per < 1000.0);
+      }
+    sugg_list_clear (&plist);
+  }
+
+  if (oldhome)
+    setenv ("HOME", oldhome, 1);
+  else
+    unsetenv ("HOME");
+  if (chdir (cwd) != 0)
+    perror ("chdir");
+}
+
 static void
 test_word_value (void)
 {
@@ -1273,6 +1518,7 @@ main (void)
   test_context ();
   test_command_words ();
   test_word_value ();
+  test_compute ();
   bench_50k ();
   bench_descriptions ();
   bench_context ();

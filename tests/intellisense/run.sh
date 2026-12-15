@@ -64,7 +64,9 @@ lib/readline/fileicons.c \
 lib/readline/descriptions.c \
 lib/readline/fuzzy.c \
 lib/readline/dirstamp.c \
-lib/readline/ctxparse.c"
+lib/readline/ctxparse.c \
+lib/readline/histmatch.c \
+lib/readline/suggprov.c"
 
 CC=${CC:-cc}
 CC_TEST="$CC -O2 -DHAVE_CONFIG_H -I. -Ilib/readline"

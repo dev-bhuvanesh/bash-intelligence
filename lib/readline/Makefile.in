@@ -95,6 +95,7 @@ CSOURCES = $(srcdir)/readline.c $(srcdir)/funmap.c $(srcdir)/keymaps.c \
 	   $(srcdir)/ranking.c $(srcdir)/popup.c $(srcdir)/histmatch.c \
 	   $(srcdir)/descriptions.c $(srcdir)/fileicons.c \
 	   $(srcdir)/fuzzy.c $(srcdir)/dirstamp.c $(srcdir)/ctxparse.c \
+	   $(srcdir)/suggprov.c \
 	   $(srcdir)/suggmodel.c $(srcdir)/dbversion.c $(srcdir)/datastore.c \
 	   $(srcdir)/suggdb.c $(srcdir)/suggcache.c $(srcdir)/pcache.c \
 	   $(srcdir)/prefixidx.c $(srcdir)/incremental.c $(srcdir)/strpool.c \
@@ -106,7 +107,7 @@ HSOURCES = readline.h rldefs.h chardefs.h keymaps.h history.h histlib.h \
 	   ansi_stdlib.h rlstdc.h tcap.h xmalloc.h rlprivate.h rlshell.h \
 	   rltypedefs.h rlmbutil.h colors.h parse-colors.h \
 	   suggestion.h matcher.h cache.h ranking.h popup.h histmatch.h fileicons.h fuzzy.h \
-	   descriptions.h dirstamp.h ctxparse.h \
+	   descriptions.h dirstamp.h ctxparse.h suggprov.h \
 	   suggmodel.h dbversion.h datastore.h suggdb.h suggcache.h pcache.h \
 	   prefixidx.h incremental.h strpool.h lazydesc.h resultwin.h
 
@@ -114,7 +115,7 @@ HISTOBJ = history.o histexpand.o histfile.o histsearch.o shell.o savestring.o \
 	  mbutil.o
 TILDEOBJ = tilde.o
 COLORSOBJ = colors.o parse-colors.o
-SUGGOBJ = suggestion.o matcher.o cache.o ranking.o popup.o histmatch.o descriptions.o fileicons.o fuzzy.o dirstamp.o ctxparse.o \
+SUGGOBJ = suggestion.o matcher.o cache.o ranking.o popup.o histmatch.o descriptions.o fileicons.o fuzzy.o dirstamp.o ctxparse.o suggprov.o \
 	  suggmodel.o dbversion.o datastore.o suggdb.o suggcache.o pcache.o prefixidx.o incremental.o strpool.o lazydesc.o resultwin.o
 OBJECTS = readline.o vi_mode.o funmap.o keymaps.o parens.o search.o \
 	  rltty.o complete.o bind.o isearch.o display.o signals.o \
@@ -383,12 +384,16 @@ bind.o: bind.c
 callback.o: callback.c
 
 # Bash IntelliSense suggestion popup
-suggestion.o: suggestion.c suggestion.h matcher.h cache.h ranking.h popup.h
-suggestion.o: histmatch.h fileicons.h fuzzy.h histmatch.h
-suggestion.o: readline.h rldefs.h rlshell.h rlprivate.h history.h tilde.h
+suggestion.o: suggestion.c suggestion.h suggprov.h matcher.h cache.h
+suggestion.o: ranking.h popup.h histmatch.h fileicons.h
+suggestion.o: readline.h rldefs.h rlshell.h rlprivate.h history.h
 suggestion.o: posixselect.h xmalloc.h
 suggestion.o: ${BUILD_DIR}/config.h
 suggestion.o: descriptions.h ctxparse.h
+suggprov.o: suggprov.c suggprov.h suggestion.h ctxparse.h matcher.h
+suggprov.o: histmatch.h ranking.h cache.h fuzzy.h descriptions.h fileicons.h
+suggprov.o: rldefs.h rlconf.h rlstdc.h chardefs.h rlshell.h tilde.h xmalloc.h
+suggprov.o: ${BUILD_DIR}/config.h
 matcher.o: matcher.c matcher.h dirstamp.h rlshell.h xmalloc.h ${BUILD_DIR}/config.h
 matcher.o: rldefs.h rlconf.h rlstdc.h
 cache.o: cache.c cache.h dirstamp.h posixstat.h posixdir.h xmalloc.h ${BUILD_DIR}/config.h

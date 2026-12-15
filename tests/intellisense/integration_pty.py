@@ -1507,6 +1507,37 @@ def main():
     t.send(b"\x15", settle=0.4)
     t.close()
 
+    # ---- 43. an argument is read as the shell reads it ------------
+    # The argument under the cursor started at the last blank before it,
+    # escaped or not, so "vim my\ f" offered the f* files, and accepting
+    # one wrote "vim my\ foo".  A quoted directory part, as in
+    # "cd "rankdirs"/my", got nothing at all.
+    Q = path("quoting")
+    os.makedirs(os.path.join(Q, "sub dir"), exist_ok=True)
+    for f in ("my file.txt", "fzz_one", "fzz_two"):
+        open(os.path.join(Q, f), "w").close()
+    t = new_shell(env={"HISTFILE": ""})
+    cd(t, Q)
+    type_until_popup(t, b"cat my\\ f")
+    p = popup_text(t)
+    check("arguments: an escaped blank stays inside the argument",
+          "my file.txt" in p and "fzz_one" not in p, t)
+    t.send(b"\x1b[B", settle=0.4)
+    t.send(b"\r", settle=0.5)
+    check("arguments: ... and accepting writes the whole name, quoted",
+          t.screen.line(t.screen.r).rstrip() == "$ cat 'my file.txt'", t)
+    t.send(b"\x15", settle=0.4)
+    type_until_popup(t, b'cd "sub dir"/../su')
+    check("arguments: a quoted directory part is followed",
+          "sub dir" in popup_text(t), t)
+    t.send(b"\x1b[B", settle=0.4)
+    t.send(b"\r", settle=0.5)
+    check("arguments: ... and written back quoted with the name",
+          t.screen.line(t.screen.r).rstrip() ==
+          "$ cd 'sub dir'/../'sub dir'/", t)
+    t.send(b"\x15", settle=0.4)
+    t.close()
+
     check("renderer never queries the terminal (no ESC[6n)",
           not Term.saw_dsr)
 

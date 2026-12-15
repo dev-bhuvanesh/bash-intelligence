@@ -441,6 +441,8 @@ lib/readline/dirstamp.c	f
 lib/readline/dirstamp.h	f
 lib/readline/ctxparse.c	f
 lib/readline/ctxparse.h	f
+lib/readline/suggprov.c	f
+lib/readline/suggprov.h	f
 lib/readline/suggmodel.c	f
 lib/readline/suggmodel.h	f
 lib/readline/dbversion.c	f

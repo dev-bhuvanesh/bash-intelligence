@@ -209,7 +209,7 @@ key press
   → sugg_redisplay_hook()                  lib/readline/suggestion.c
       → wait for typing to settle (debounce)
       → find the command under the cursor  lib/readline/ctxparse.c
-      → choose a mode: command | cd | file | flag
+      → choose a mode: command | cd | file | flag   lib/readline/suggprov.c
       → collect, rank and draw the popup   one write(2) per frame
 ```
 
@@ -221,7 +221,8 @@ list the new files in `MANIFEST`.
 
 | Module (`lib/readline/`) | Role |
 |---|---|
-| `suggestion.c` | Engine, readline hook, modes, key bindings, debounce |
+| `suggestion.c` | Engine, readline hook, key bindings, debounce |
+| `suggprov.c` | The providers: from the line and cursor to the candidate list |
 | `popup.c` | VT100/ECMA-48 renderer, layout and scrollbar |
 | `ctxparse.c` | Which command the cursor is in |
 | `matcher.c` | Trie over `$PATH`, rebuilt when `$PATH` or one of its directories changes |

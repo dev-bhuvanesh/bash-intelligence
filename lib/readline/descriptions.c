@@ -3144,3 +3144,69 @@ sugg_universal_flag_description (const char *flag)
       return d[i].desc;
   return 0;
 }
+
+/* What a command expects in its argument position.  This table is the
+   single place the popup learns that "cd" takes a directory and "vim"
+   takes a file; it drives two things at once:
+
+     - context detection, so typing "cd " opens a directory listing
+       rather than the cheat sheet, and
+
+     - completion chaining, so accepting a command from the popup
+       inserts the command plus one separating space and immediately
+       re-enters detection in the new context
+       (COMMAND -> insert + separator -> DETECT -> DIRECTORY -> popup).
+
+   It lives here, with the other tables that describe commands, so one
+   module holds what the popup knows about a command by name.  Adding a
+   command here is all that is needed to teach the popup about it;
+   SUGG_ARG_* can grow (options, hosts, signals, ...) without any caller
+   changing, since everything downstream switches on the type rather
+   than on the command name. */
+typedef struct cmd_arg_ent
+{
+  const char *cmd;
+  int type;
+}
+cmd_arg_ent_t;
+
+static const cmd_arg_ent_t cmd_arg_types[] =
+{
+  { "cd", SUGG_ARG_DIR },
+  { "pushd", SUGG_ARG_DIR },
+  { "rmdir", SUGG_ARG_DIR },
+
+  { "vim", SUGG_ARG_FILE }, { "vi", SUGG_ARG_FILE },
+  { "nvim", SUGG_ARG_FILE }, { "nano", SUGG_ARG_FILE },
+  { "emacs", SUGG_ARG_FILE }, { "gedit", SUGG_ARG_FILE },
+  { "code", SUGG_ARG_FILE }, { "cat", SUGG_ARG_FILE },
+  { "less", SUGG_ARG_FILE }, { "more", SUGG_ARG_FILE },
+  { "head", SUGG_ARG_FILE }, { "tail", SUGG_ARG_FILE },
+  { "cp", SUGG_ARG_FILE }, { "mv", SUGG_ARG_FILE },
+  { "rm", SUGG_ARG_FILE }, { "stat", SUGG_ARG_FILE },
+  { "file", SUGG_ARG_FILE }, { "wc", SUGG_ARG_FILE },
+  { "diff", SUGG_ARG_FILE }, { "touch", SUGG_ARG_FILE },
+  { "chmod", SUGG_ARG_FILE }, { "chown", SUGG_ARG_FILE },
+  { "source", SUGG_ARG_FILE }, { "sh", SUGG_ARG_FILE },
+  { "bash", SUGG_ARG_FILE }, { "python", SUGG_ARG_FILE },
+  { "python3", SUGG_ARG_FILE }, { "node", SUGG_ARG_FILE },
+  { "xdg-open", SUGG_ARG_FILE }, { "open", SUGG_ARG_FILE },
+  { "unzip", SUGG_ARG_FILE }, { "tar", SUGG_ARG_FILE },
+  { 0, 0 }
+};
+
+/* Public: the argument type CMD declares, or SUGG_ARG_NONE when it
+   declares nothing (the overwhelmingly common case, so this stays a
+   short linear scan over a small table). */
+int
+sugg_arg_type (const char *cmd)
+{
+  int i;
+
+  if (cmd == 0 || *cmd == '\0')
+    return SUGG_ARG_NONE;
+  for (i = 0; cmd_arg_types[i].cmd; i++)
+    if (strcmp (cmd, cmd_arg_types[i].cmd) == 0)
+      return cmd_arg_types[i].type;
+  return SUGG_ARG_NONE;
+}

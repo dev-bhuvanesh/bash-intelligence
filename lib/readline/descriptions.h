@@ -92,4 +92,13 @@ extern const char * const *sugg_universal_flags (void);
    lists, or NULL.  Every flag that list returns has one. */
 extern const char *sugg_universal_flag_description (const char *flag);
 
+/* What a command expects in its argument position (cmd_arg_types[] in
+   descriptions.c).  Everything downstream switches on the type, never
+   on the command's name. */
+#define SUGG_ARG_NONE	0	/* nothing special: cheat-sheet flags */
+#define SUGG_ARG_DIR	1	/* directories only */
+#define SUGG_ARG_FILE	2	/* directories first, then files */
+
+extern int sugg_arg_type (const char *cmd);
+
 #endif /* _SUGG_DESCRIPTIONS_H_ */
