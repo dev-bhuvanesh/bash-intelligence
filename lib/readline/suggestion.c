@@ -749,16 +749,6 @@ sugg_arg_type (const char *cmd)
   return SUGG_ARG_NONE;
 }
 
-/* Directory-like icon classes get a trailing '/' when accepted. */
-static int
-dir_icon_p (int icon)
-{
-  return icon == SUGG_ICON_DIR || icon == SUGG_ICON_PARENT ||
-	 icon == SUGG_ICON_HOME || icon == SUGG_ICON_LINK ||
-	 icon == SUGG_ICON_GIT || icon == SUGG_ICON_MOUNT ||
-	 icon == SUGG_ICON_USB;
-}
-
 /* Copy LINE[WS..WE), the command word, into BUF.  Returns 0 on
    success, -1 when there is no word or it does not fit. */
 static int
@@ -1909,7 +1899,7 @@ item_insert_text (const sugg_item_t *it, int chain)
   memcpy (ins, q, ql);
   xfree (q);
   if (cur_mode == SUGG_MODE_CD ||
-      (cur_mode == SUGG_MODE_FILE && dir_icon_p (it->icon)))
+      (cur_mode == SUGG_MODE_FILE && sugg_icon_dir_p (it->icon)))
     ins[ql++] = '/';
   else if (chain)
     ins[ql++] = ' ';
@@ -2215,7 +2205,7 @@ accept_would_change_p (void)
 
   /* File-mode directories drill deeper (a '/' is appended), so a
      fully typed name still changes the line and RETURN completes. */
-  if (cur_mode == SUGG_MODE_FILE && dir_icon_p (it->icon))
+  if (cur_mode == SUGG_MODE_FILE && sugg_icon_dir_p (it->icon))
     return 1;
 
   /* An explicitly highlighted command that takes an argument gains a

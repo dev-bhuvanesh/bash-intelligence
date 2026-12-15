@@ -135,8 +135,9 @@ are internally connected; they are just not connected to the shell.
 * The DSR (`ESC[6n`) cursor-position round trip and `DSR_MAX_FAILURES`
   *(2026-12, `45ff5fd`)* — see D5.
 * `SUGG_HIST_SCAN`, the empty `lib/readline/intellisense/` directory.
-* Popup icons — `popup.c:1255` pins `iconw = 0`. The icon tables remain
-  part of the renderer, but no layout reserves an icon column.
+* Popup icons — `iconw = 0` was pinned from early on, so the glyph
+  tables, `BASH_INTELLISENSE_ICONS` and the icon-column plumbing were
+  unreachable; all of it was deleted on 2026-12-15 (see D8).
 
 ---
 
@@ -210,7 +211,12 @@ and drain non-blocking (`type_spaced`). Run timing tests 3+ times.
 Once arrows began previewing inline, tests that cleared the capture buffer
 *between* Down and RETURN were looking in the wrong frame.
 
-**D8. The popup renders no icons.** `popup.c:1255`, `iconw = 0`.
+**D8. The popup renders no icons.** No layout reserves an icon column,
+and since 2026-12-15 the glyph tables and `BASH_INTELLISENSE_ICONS` are
+gone too. A class shows as its type label, its name colour (flat theme)
+and, when `sugg_icon_dir_p()` says it is directory-like, a trailing `/`.
+Both themes share one layout (`compute_layout`): the box theme once
+measured names alone and drew no descriptions.
 
 **D9. `lazydesc` splits peek from resolve.** `sugg_lazy_peek` answers only
 from what is stored and **never** resolves, forks or blocks — it is the

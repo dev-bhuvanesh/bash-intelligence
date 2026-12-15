@@ -476,6 +476,21 @@ def main():
     out = t.send(b"gi", settle=0.8)
     check("THEME=box restores the bordered popup",
           b"\xe2\x94\x8c" in out, out)
+    # The box once measured names alone and drew no descriptions, so the
+    # same suggestions read differently by locale.
+    rows = [t.screen.line(r) for r in range(t.screen.rows)]
+    git = [r for r in rows if "\u2502 git " in r]
+    check("THEME=box: a row carries its description",
+          len(git) == 1 and "Version control" in git[0], t)
+    boxed = [r.rstrip() for r in rows if "\u2502" in r or "\u2510" in r]
+    check("THEME=box: every row ends in the same column",
+          len(boxed) > 2 and len(set(len(r) for r in boxed)) == 1, t)
+    t.send(b"\x15", settle=0.4)
+    cd(t, T)
+    type_until_popup(t, b"cd ")
+    rows = [t.screen.line(r) for r in range(t.screen.rows)]
+    check("THEME=box: directories keep their '/' and label",
+          any("Documents/" in r and "directory" in r for r in rows), t)
     t.close()
     t = new_shell()
     out = t.send(b"gi", settle=0.8)

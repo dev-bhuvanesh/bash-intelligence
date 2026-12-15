@@ -507,6 +507,13 @@ test_fileicons (void)
 	 sugg_mount_icon (".") == SUGG_ICON_MOUNT
 	 && sugg_mount_icon ("media") == SUGG_ICON_MOUNT
 	 && sugg_mount_icon ((const char *) 0) == SUGG_ICON_MOUNT);
+  CHECK ("icons: directory-like classes are the directory kinds only",
+	 sugg_icon_dir_p (SUGG_ICON_DIR) && sugg_icon_dir_p (SUGG_ICON_PARENT)
+	 && sugg_icon_dir_p (SUGG_ICON_USB) && sugg_icon_dir_p (SUGG_ICON_GIT)
+	 && sugg_icon_dir_p (SUGG_ICON_CMD) == 0
+	 && sugg_icon_dir_p (SUGG_ICON_HIST) == 0
+	 && sugg_icon_dir_p (SUGG_ICON_FIL) == 0
+	 && sugg_icon_dir_p (SUGG_ICON_MAN) == 0);
 }
 
 static void

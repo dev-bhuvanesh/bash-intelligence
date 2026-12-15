@@ -226,3 +226,13 @@ sugg_mount_icon (const char *dirpath)
     }
   return SUGG_ICON_MOUNT;
 }
+
+/* See fileicons.h.  The renderer and the engine once kept a copy each. */
+int
+sugg_icon_dir_p (int icon)
+{
+  return icon == SUGG_ICON_DIR || icon == SUGG_ICON_PARENT ||
+	 icon == SUGG_ICON_HOME || icon == SUGG_ICON_LINK ||
+	 icon == SUGG_ICON_GIT || icon == SUGG_ICON_MOUNT ||
+	 icon == SUGG_ICON_USB;
+}

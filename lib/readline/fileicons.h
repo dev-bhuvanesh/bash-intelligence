@@ -36,4 +36,9 @@ extern int sugg_file_icon (const char *name);
    removable. */
 extern int sugg_mount_icon (const char *dirpath);
 
+/* Whether ICON is a directory-like class (a directory, "..", home, a
+   link to a directory, a repository or a mount point): shown with a
+   trailing '/' and accepted with one. */
+extern int sugg_icon_dir_p (int icon);
+
 #endif /* _SUGG_FILEICONS_H_ */

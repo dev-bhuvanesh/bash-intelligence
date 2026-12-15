@@ -26,8 +26,9 @@
 extern "C" {
 #endif
 
-/* Icon classes attached to popup entries.  The popup renderer decides
-   how each class is displayed (Unicode glyph or ASCII fallback). */
+/* Icon classes attached to popup entries.  The popup draws no glyphs:
+   a class shows as its type label, a name colour in the flat theme,
+   and for a directory-like class (sugg_icon_dir_p) a trailing '/'. */
 enum sugg_icon
   {
     SUGG_ICON_CMD = 0,		/* executable command */

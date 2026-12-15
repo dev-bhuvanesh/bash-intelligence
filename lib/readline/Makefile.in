@@ -397,7 +397,7 @@ ranking.o: ranking.c ranking.h descriptions.h xmalloc.h ${BUILD_DIR}/config.h
 ranking.o: rldefs.h rlconf.h rlstdc.h
 dirstamp.o: dirstamp.c dirstamp.h ${BUILD_DIR}/config.h
 ctxparse.o: ctxparse.c ctxparse.h ${BUILD_DIR}/config.h
-popup.o: popup.c popup.h suggestion.h readline.h rldefs.h rlprivate.h
+popup.o: popup.c popup.h suggestion.h fileicons.h readline.h rldefs.h rlprivate.h
 popup.o: rlshell.h xmalloc.h rlconf.h rlstdc.h
 popup.o: ${BUILD_DIR}/config.h
 histmatch.o: histmatch.c histmatch.h ranking.h ${BUILD_DIR}/config.h

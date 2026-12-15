@@ -20,12 +20,16 @@
    The popup's history source: previously executed command lines whose
    text starts with what the user has typed so far.
 
-   The lines come from the engine's own session table in ranking.c, not
-   from the shell's history list, so promotion behaves identically
-   whatever HISTSIZE, HISTCONTROL or "set +o history" are doing, and a
+   The lines come from the engine's own session table in ranking.c,
+   which learns a line only once the shell has kept it in its history
+   list (history_settle in suggestion.c): a line HISTCONTROL=ignorespace,
+   HISTIGNORE or "set +o history" leaves out is never learnt, so it is
+   never offered back.  The counting is the engine's own, though, so
+   ignoredups or erasedups folding a repeat into an earlier entry still
+   counts it as a use, HISTSIZE trimming the list forgets nothing, and a
    line loaded from the history file at startup is never suggested -
-   only lines actually executed in this shell are counted.  No
-   filesystem access, no allocation beyond the returned matches. */
+   only lines run in this shell are counted.  No filesystem access, no
+   allocation beyond the returned matches. */
 
 #define READLINE_LIBRARY
 
@@ -40,7 +44,7 @@
    promoted-line table lives in this process's memory only, so it
    starts empty in every new shell and is gone when it exits.  Lines
    loaded from the history file are never counted, because only lines
-   actually executed here are recorded. */
+   run here are recorded. */
 void
 sugg_hist_mark_session_start (void)
 {
@@ -53,11 +57,8 @@ sugg_hist_lookup (const char *prefix, int plen, char **out, int max)
 {
   if (plen <= 0 || max <= 0)
     return 0;
-  /* The source is the engine's own session table, not the shell's
-     history list: promotion must work identically whatever HISTSIZE,
-     HISTCONTROL (ignoredups/erasedups) or "set +o history" are doing,
-     and lines loaded from the history file at startup must never be
-     suggested.  The table lives in RAM for the life of this shell
+  /* The engine's own session table, not the shell's history list (see
+     the top of this file).  It lives in RAM for the life of this shell
      only. */
   return sugg_rank_lines (prefix, plen,
 			  (unsigned int)SUGG_HIST_MIN_USES, out, max);

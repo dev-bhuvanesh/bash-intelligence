@@ -128,9 +128,11 @@ column.
 
 Set BASH_INTELLISENSE_THEME=box for the classic bordered box, or
 =flat to force the flat menu.  Outside UTF-8 locales the default is
-the ASCII box.  Either way the frame is never wider than the
-terminal: descriptions give way first, and a name too long even for
-that is clipped.
+the ASCII box.  The box shows the same names, '/' marks and
+descriptions in the same columns as the flat menu, with the
+descriptions faint; only the frame differs.  Either way the frame is
+never wider than the terminal: descriptions give way first, and a
+name too long even for that is clipped.
 
 
 External commands

@@ -73,6 +73,7 @@
 #include "rlprivate.h"
 #include "xmalloc.h"
 #include "popup.h"
+#include "fileicons.h"
 
 /* Maximum number of screen columns the popup may occupy. */
 #define SUGG_LABEL_MAX	48	/* longest label column allowed */
@@ -235,73 +236,6 @@ display_width (const char *s)
   return (int)strlen (s);
 #endif
 }
-
-/* ---------------------------------------------------------------- */
-/*			     Icons				    */
-/* ---------------------------------------------------------------- */
-
-/* Unicode icon strings; every glyph below renders 2 columns wide on
-   VS16-aware terminals.  The parallel ASCII table is used when the
-   locale is not UTF-8. */
-static const char * const icon_utf8[SUGG_ICON_MAX] =
-{
-  "\342\232\231\357\270\217",		/* CMD    U+2699 U+FE0F gear */
-  "\360\237\223\201",			/* DIR    U+1F4C1 folder */
-  "\342\254\205\357\270\217",		/* PARENT U+2B05 U+FE0F left arrow */
-  "\360\237\217\240",			/* HOME   U+1F3E0 house */
-  "\360\237\224\227",			/* LINK   U+1F517 link */
-  "\360\237\214\277",			/* GIT    U+1F33F herb */
-  "\360\237\222\275",			/* MOUNT  U+1F4BD minidisc */
-  "\360\237\224\214",			/* USB    U+1F50C plug */
-  "\360\237\225\230",			/* HIST   U+1F558 clock face */
-  "\360\237\223\226",			/* TIP    U+1F4D6 open book */
-  "\360\237\223\204",			/* FIL    U+1F4C4 page */
-  "C",				/* C      letter, like a file manager */
-  "\360\237\220\215",			/* PY     U+1F40D snake */
-  "\360\237\237\250",			/* JS     U+1F7E8 yellow square */
-  "\360\237\237\246",			/* TS     U+1F7E6 blue square */
-  "\360\237\214\220",			/* HTML   U+1F310 globe */
-  "\360\237\216\250",			/* CSS    U+1F3A8 palette */
-  "\342\230\225",			/* JAVA   U+2615 coffee */
-  "\360\237\220\271",			/* GO     U+1F439 hamster */
-  "\360\237\246\200",			/* RUST   U+1F980 crab */
-  "\360\237\222\216",			/* RUBY   U+1F48E gem */
-  "\360\237\220\230",			/* PHP    U+1F418 elephant */
-  "\360\237\220\232",			/* SH     U+1F41A shell */
-  "\360\237\224\247",			/* CFG    U+1F527 wrench */
-  "\360\237\227\203",			/* SQL    U+1F5C3 card box */
-  "\360\237\223\235",			/* MD     U+1F4DD memo */
-  "\360\237\223\203",			/* TXT    U+1F4C3 page curl */
-  "\360\237\226\274",			/* IMG    U+1F5BC frame */
-  "\360\237\216\265",			/* AUD    U+1F3B5 note */
-  "\360\237\216\254",			/* VID    U+1F3AC clapper */
-  "\360\237\223\225",			/* PDF    U+1F4D5 red book */
-  "\360\237\223\230",			/* DOC    U+1F4D8 blue book */
-  "\360\237\223\227",			/* XLS    U+1F4D7 green book */
-  "\360\237\223\231",			/* PPT    U+1F4D9 orange book */
-  "\360\237\223\246",			/* ZIP    U+1F4E6 package */
-  "\360\237\224\222",			/* LOCK   U+1F512 lock */
-  "\360\237\233\240",			/* MAKE   U+1F6E0 hammer+wrench */
-  "\360\237\220\263",			/* DOCKER U+1F433 whale */
-  "\360\237\237\252",			/* CSHARP U+1F7EA purple square */
-  "h",				/* CHDR   letter */
-  "\342\232\231",			/* BIN    U+2699 gear */
-  "\360\237\224\200",			/* DIFF   U+1F500 arrows */
-  "\360\237\223\226",			/* MAN    U+1F4D6 book */
-};
-#define ICON_UTF8_WIDTH	2
-
-static const char * const icon_ascii[SUGG_ICON_MAX] =
-{
-  "[CMD]", "[DIR]", "[..] ", "[HOM]", "[LNK]", "[GIT]", "[MNT]", "[USB]",
-  "[HIS]", "[TIP]",
-  "[FIL]", "[C]  ", "[PY] ", "[JS] ", "[TS] ", "[HTM]", "[CSS]", "[JAV]",
-  "[GO] ", "[RS] ", "[RB] ", "[PHP]", "[SH] ", "[CFG]", "[SQL]", "[MD] ",
-  "[TXT]", "[IMG]", "[AUD]", "[VID]", "[PDF]", "[DOC]", "[XLS]", "[PPT]",
-  "[ZIP]", "[LCK]", "[MAK]", "[DKR]", "[C#] ", "[H]  ",
-  "[BIN]", "[DIF]", "[MAN]",
-};
-#define ICON_ASCII_WIDTH 5
 
 /* ---------------------------------------------------------------- */
 /*		       Terminal-safe text				    */
@@ -593,156 +527,6 @@ static const short flat_name_color[SUGG_ICON_MAX] =
 
 };
 
-/* Nerd Font glyphs (private-use area), used when
-   BASH_INTELLISENSE_ICONS=nerd and the locale is UTF-8.  Requires a
-   patched "Nerd Font" in the terminal. */
-static const char * const icon_nerd[SUGG_ICON_MAX] =
-{
-  "\357\204\240",			/* CMD    U+F120 */
-  "\357\201\273",			/* DIR    U+F07B */
-  "\357\205\210",			/* PARENT U+F148 */
-  "\357\200\225",			/* HOME   U+F015 */
-  "\357\203\201",			/* LINK   U+F0C1 */
-  "\356\234\202",			/* GIT    U+E702 */
-  "\357\202\240",			/* MOUNT  U+F0A0 */
-  "\357\212\207",			/* USB    U+F287 */
-  "\357\200\227",			/* HIST   U+F017 */
-  "\357\200\255",			/* TIP    U+F02D */
-  "\357\205\233",			/* FIL    U+F15B */
-  "C",				/* C      letter */
-  "\356\234\274",			/* PY     U+E73C */
-  "\356\235\216",			/* JS     U+E74E */
-  "\356\230\250",			/* TS     U+E628 */
-  "\356\234\266",			/* HTML   U+E736 */
-  "\356\235\211",			/* CSS    U+E749 */
-  "\356\234\270",			/* JAVA   U+E738 */
-  "\356\230\246",			/* GO     U+E626 */
-  "\356\236\250",			/* RUST   U+E7A8 */
-  "\356\234\271",			/* RUBY   U+E739 */
-  "\356\234\275",			/* PHP    U+E73D */
-  "\357\222\211",			/* SH     U+F489 */
-  "\356\230\225",			/* CFG    U+E615 */
-  "\357\207\200",			/* SQL    U+F1C0 */
-  "\357\222\212",			/* MD     U+F48A */
-  "\357\205\234",			/* TXT    U+F15C */
-  "\357\207\205",			/* IMG    U+F1C5 */
-  "\357\200\201",			/* AUD    U+F001 */
-  "\357\200\275",			/* VID    U+F03D */
-  "\357\207\201",			/* PDF    U+F1C1 */
-  "\357\207\202",			/* DOC    U+F1C2 */
-  "\357\207\203",			/* XLS    U+F1C3 */
-  "\357\207\204",			/* PPT    U+F1C4 */
-  "\357\207\206",			/* ZIP    U+F1C6 */
-  "\357\200\243",			/* LOCK   U+F023 */
-  "\357\202\255",			/* MAKE   U+F0AD */
-  "\357\214\210",			/* DOCKER U+F308 */
-  "\356\231\210",			/* CSHARP U+E648 */
-  "h",				/* CHDR   letter */
-  "\356\230\253",			/* BIN    U+E62B */
-  "\357\221\200",			/* DIFF   U+F440 */
-  "\357\200\255",			/* MAN    U+F02D */
-};
-
-/* Font Awesome glyphs only (the set shown in the Font Awesome
-   gallery): flat monochrome pictograms, one cell wide.  Selected
-   with BASH_INTELLISENSE_ICONS=fa; also needs a Nerd Font. */
-static const char * const icon_fa[SUGG_ICON_MAX] =
-{
-  "\357\204\240",			/* CMD    U+F120 */
-  "\357\201\273",			/* DIR    U+F07B */
-  "\357\205\210",			/* PARENT U+F148 */
-  "\357\200\225",			/* HOME   U+F015 */
-  "\357\203\201",			/* LINK   U+F0C1 */
-  "\357\207\223",			/* GIT    U+F1D3 */
-  "\357\202\240",			/* MOUNT  U+F0A0 */
-  "\357\212\207",			/* USB    U+F287 */
-  "\357\200\227",			/* HIST   U+F017 */
-  "\357\200\255",			/* TIP    U+F02D */
-  "\357\205\233",			/* FIL    U+F15B */
-  "C",				/* C      letter */
-  "\357\207\211",			/* PY     U+F1C9 */
-  "\357\207\211",			/* JS     U+F1C9 */
-  "\357\207\211",			/* TS     U+F1C9 */
-  "\357\204\273",			/* HTML   U+F13B */
-  "\357\204\274",			/* CSS    U+F13C */
-  "\357\207\211",			/* JAVA   U+F1C9 */
-  "\357\207\211",			/* GO     U+F1C9 */
-  "\357\207\211",			/* RUST   U+F1C9 */
-  "\357\207\211",			/* RUBY   U+F1C9 */
-  "\357\207\211",			/* PHP    U+F1C9 */
-  "\357\204\240",			/* SH     U+F120 */
-  "\357\200\223",			/* CFG    U+F013 */
-  "\357\207\200",			/* SQL    U+F1C0 */
-  "\357\205\234",			/* MD     U+F15C */
-  "\357\205\234",			/* TXT    U+F15C */
-  "\357\207\205",			/* IMG    U+F1C5 */
-  "\357\200\201",			/* AUD    U+F001 */
-  "\357\200\275",			/* VID    U+F03D */
-  "\357\207\201",			/* PDF    U+F1C1 */
-  "\357\207\202",			/* DOC    U+F1C2 */
-  "\357\207\203",			/* XLS    U+F1C3 */
-  "\357\207\204",			/* PPT    U+F1C4 */
-  "\357\207\206",			/* ZIP    U+F1C6 */
-  "\357\200\243",			/* LOCK   U+F023 */
-  "\357\202\255",			/* MAKE   U+F0AD */
-  "\357\210\232",			/* DOCKER U+F21A */
-  "\357\207\211",			/* CSHARP U+F1C9 file-code */
-  "h",				/* CHDR   letter */
-  "\357\207\210",			/* BIN    U+F1C8 */
-  "\357\221\200",			/* DIFF   U+F440 */
-  "\357\200\255",			/* MAN    U+F02D */
-};
-
-/* Directory-like entries get a trailing '/' in the flat theme. */
-static int
-dirish_icon (int icon)
-{
-  return icon == SUGG_ICON_DIR || icon == SUGG_ICON_PARENT ||
-	 icon == SUGG_ICON_HOME || icon == SUGG_ICON_LINK ||
-	 icon == SUGG_ICON_GIT || icon == SUGG_ICON_MOUNT ||
-	 icon == SUGG_ICON_USB;
-}
-
-/* Icon set selected by BASH_INTELLISENSE_ICONS: "nerd", the default
-   (also for an unknown value), for the Nerd Font devicons/Font Awesome
-   mix; "fa" or "fontawesome" for Font Awesome only; "emoji" without a
-   patched Nerd Font.  Consulted only when an icon column is laid out,
-   which the current layout never does (see iconw in sugg_popup_draw). */
-#define ICONS_EMOJI	0
-#define ICONS_NERD	1
-#define ICONS_FA	2
-
-static int
-icon_set (void)
-{
-  char *v;
-
-  v = sh_get_env_value ("BASH_INTELLISENSE_ICONS");
-  if (v == 0)
-    return ICONS_NERD;		/* default: per-type Nerd Font glyphs */
-  if (strcmp (v, "emoji") == 0)
-    return ICONS_EMOJI;		/* for terminals without a Nerd Font */
-  if (strcmp (v, "fa") == 0 || strcmp (v, "fontawesome") == 0)
-    return ICONS_FA;
-  if (strcmp (v, "nerd") == 0)
-    return ICONS_NERD;
-  return ICONS_NERD;
-}
-
-/* Return the glyph for ICON under the current icon mode. */
-static const char *
-glyph_for (int icon, int unicode)
-{
-  if (unicode == 0)
-    return icon_ascii[icon];
-  switch (icon_set ())
-    {
-    case ICONS_NERD:	return icon_nerd[icon];
-    case ICONS_FA:	return icon_fa[icon];
-    default:		return icon_utf8[icon];
-    }
-}
-
 /* Theme: flat by default in UTF-8 locales, classic box otherwise;
    BASH_INTELLISENSE_THEME=box|flat overrides. */
 static int
@@ -890,55 +674,98 @@ scroll_row_kind (const scrollbar_t *sb, int i)
 						   : SCROLL_TRACK;
 }
 
-/* ---- flat theme: layout ------------------------------------------ */
+/* ---- layout, shared by both themes ------------------------------- */
 
 /* The geometry of one popup frame, computed once per draw and handed
    to the renderer, which does no measuring of its own.  Every row is
    laid out as
 
-     [1][icon_field][name_col][SUGG_NAME_GAP][desc_col][1]
+     [edge_l][name_col][gap][desc_col][edge_r]
 
-   so a description always begins at the same X - column
-   1 + icon_field + name_col + SUGG_NAME_GAP relative to start_col -
+   so a description always begins at the same X on every row,
    regardless of how long that row's own name happens to be.  WIDTH is
-   the same on every row, which is what keeps the shaded background a
-   clean rectangle.
+   the same on every row, which is what keeps the frame a clean
+   rectangle.  The themes differ only in their edges: the flat theme's
+   are one shaded column each, the right one doubling as the scrollbar
+   gutter; the box theme's are a border and a space, and its thumb is
+   drawn over the right border.  The box theme once measured names
+   alone and drew no descriptions, so the same suggestions read
+   differently by locale.
 
-   That trailing column is also the scrollbar gutter when the list is
-   longer than the window.  Reusing the pad column rather than adding
-   one keeps WIDTH identical with and without a scrollbar, so a popup
-   does not change shape as the candidate count crosses the window
-   size, and no measurement here has to know about scrolling. */
-typedef struct flat_layout
+   Reusing an edge column as the gutter, rather than adding one, keeps
+   WIDTH identical with and without a scrollbar, so a popup does not
+   change shape as the candidate count crosses the window size, and no
+   measurement here has to know about scrolling. */
+typedef struct popup_layout
 {
-  int width, height;		/* the whole box                     */
+  int width, height;		/* the whole frame                   */
   int name_col;			/* columns reserved for names        */
+  int gap;			/* blank columns after the names     */
   int desc_col;			/* columns reserved for descriptions */
-  int icon_field;		/* icon columns, 0 when unused       */
   int visible;			/* content rows                      */
 }
-flat_layout_t;
+popup_layout_t;
 
-/* Measure the result set and fit it to the terminal.  Fills LO and
-   returns 0, or -1 when not even a minimal frame fits.
+#define FLAT_EDGES	2	/* " " ... " " (or the gutter)     */
+#define BOX_EDGES	4	/* "| " ... " |"                   */
+
+/* A row's name as displayed: escaped, with a trailing '/' for a
+   directory-like class.  Returns its display width. */
+static int
+row_name (const sugg_item_t *it, char *name, size_t size)
+{
+  char sbuf[SAFE_MAX];
+  const char *text;
+  size_t tl;
+
+  text = safe_text (it->text, sbuf, sizeof (sbuf));
+  tl = strlen (text);
+  if (tl > size - 2)
+    tl = size - 2;
+  memcpy (name, text, tl);
+  if (sugg_icon_dir_p (it->icon) && (tl == 0 || name[tl - 1] != '/'))
+    name[tl++] = '/';
+  name[tl] = '\0';
+  return display_width (name);
+}
+
+/* The display width row_name would produce, without building it: the
+   layout pass measures every candidate on every draw. */
+static int
+row_name_width (const sugg_item_t *it, char *buf, size_t size)
+{
+  const char *text;
+  size_t tl;
+
+  text = safe_text (it->text, buf, size);
+  tl = strlen (text);
+  return display_width (text) +
+	 ((sugg_icon_dir_p (it->icon) && (tl == 0 || text[tl - 1] != '/'))
+	  ? 1 : 0);
+}
+
+/* Measure the result set and fit it to the terminal, with EDGES columns
+   of frame around the content.  Fills LO and returns 0, or -1 when not
+   even a minimal frame fits.  The flat theme keeps the gap even with no
+   description column (GAP_ALWAYS), as it always has; the box theme
+   closes it, so a frame of names alone is as narrow as it ever was.
 
    Called on every draw, so it makes exactly one pass over the items
    and allocates nothing.  The widths come from the whole result set
    rather than just the visible window: scrolling must not make the
    columns jump around underneath the user. */
 static int
-compute_flat_layout (const sugg_item_t *items, int count, int tcols,
-		     int iconw, int visible, flat_layout_t *lo)
+compute_layout (const sugg_item_t *items, int count, int tcols, int edges,
+		int gap_always, int visible, popup_layout_t *lo)
 {
-  int i, w, name_col, desc_col, chrome, limit, avail;
+  int i, w, name_col, desc_col, limit, avail;
   char buf[SAFE_MAX];
 
   name_col = 1;
   desc_col = 0;
   for (i = 0; i < count; i++)
     {
-      w = display_width (safe_text (items[i].text, buf, sizeof (buf))) +
-	  (dirish_icon (items[i].icon) ? 1 : 0);
+      w = row_name_width (&items[i], buf, sizeof (buf));
       if (w > name_col)
 	name_col = w;
       w = display_width (safe_text (item_label (&items[i]), buf, sizeof (buf)));
@@ -948,13 +775,9 @@ compute_flat_layout (const sugg_item_t *items, int count, int tcols,
   if (desc_col > SUGG_LABEL_MAX)
     desc_col = SUGG_LABEL_MAX;
 
-  /* Fixed overhead per row: leading space, optional icon field and its
-     separator, the name/description gap, trailing space. */
-  chrome = 1 + (iconw > 0 ? iconw + 1 : 0) + SUGG_NAME_GAP + 1;
-
   /* Never wider than the popup cap or the terminal itself. */
   limit = (POPUP_MAX_WIDTH < tcols) ? POPUP_MAX_WIDTH : tcols;
-  avail = limit - chrome;
+  avail = limit - edges - SUGG_NAME_GAP;
   if (avail < 1)
     return -1;
 
@@ -962,18 +785,18 @@ compute_flat_layout (const sugg_item_t *items, int count, int tcols,
      what is left: a clipped description is still useful, while a
      clipped name is actively misleading (it briefly looks as though
      "lsb_release" had been renamed "lsb_rele"). */
-  if (name_col > avail)
-    name_col = avail;
-  if (desc_col > avail - name_col)
-    desc_col = avail - name_col;
+  if (desc_col > avail - (name_col < avail ? name_col : avail))
+    desc_col = avail - (name_col < avail ? name_col : avail);
   if (desc_col < SUGG_DESC_MIN)
     desc_col = 0;
+  lo->gap = (desc_col > 0 || gap_always) ? SUGG_NAME_GAP : 0;
+  if (name_col > limit - edges - lo->gap - desc_col)
+    name_col = limit - edges - lo->gap - desc_col;
 
   lo->name_col = name_col;
   lo->desc_col = desc_col;
-  lo->icon_field = iconw;
   lo->visible = visible;
-  lo->width = chrome + name_col + desc_col;
+  lo->width = edges + name_col + lo->gap + desc_col;
   lo->height = visible;
   return 0;
 }
@@ -1011,6 +834,39 @@ fit_label (const char *label, int cols, char *buf, size_t bufsz)
   return display_width (buf);
 }
 
+/* The content of one row, fitted to LO: the name clipped to its column
+   and the description to its own.  Widths are measured from the plain
+   text, and the caller emits the escapes separately, so attributes
+   never affect layout. */
+typedef struct row_text
+{
+  char name[SAFE_MAX + 2];
+  char desc[256];
+  int nw, dw;
+}
+row_text_t;
+
+static void
+fit_row (const sugg_item_t *it, const popup_layout_t *lo, row_text_t *rt)
+{
+  char lbuf[SAFE_MAX];
+  int nb;
+
+  (void) row_name (it, rt->name, sizeof (rt->name));
+  nb = bytes_for_cols (rt->name, lo->name_col);
+  rt->name[nb] = '\0';
+  rt->nw = display_width (rt->name);
+  rt->dw = fit_label (safe_text (item_label (it), lbuf, sizeof (lbuf)),
+		      lo->desc_col, rt->desc, sizeof (rt->desc));
+}
+
+static void
+out_spaces (int n)
+{
+  while (n-- > 0)
+    out_str (" ");
+}
+
 /* Append one flat-theme row: " name<gap>description " on a shaded
    strip, the description left-aligned in dim italic at the column LO
    fixed for every row; the selected row uses a light strip with dark
@@ -1018,30 +874,12 @@ fit_label (const char *label, int cols, char *buf, size_t bufsz)
    state, rendered in the trailing column. */
 static void
 emit_flat_row (const sugg_item_t *it, int selected,
-	       const flat_layout_t *lo, int unicode, int scroll)
+	       const popup_layout_t *lo, int scroll)
 {
-  const char *text;
+  row_text_t rt;
   int icon = it->icon;
-  const char *istr;
-  char sbuf[SAFE_MAX], name[SAFE_MAX + 2], lbuf[SAFE_MAX], desc[256];
-  size_t tl;
-  int nw, dw, nb, i, iw, ifield = lo->icon_field;
 
-  text = safe_text (it->text, sbuf, sizeof (sbuf));
-  tl = strlen (text);
-  if (tl > sizeof (name) - 2)
-    tl = sizeof (name) - 2;
-  memcpy (name, text, tl);
-  if (dirish_icon (icon) && (tl == 0 || name[tl - 1] != '/'))
-    name[tl++] = '/';
-  name[tl] = '\0';
-
-  nb = bytes_for_cols (name, lo->name_col);
-  name[nb] = '\0';
-  nw = display_width (name);
-
-  dw = fit_label (safe_text (item_label (it), lbuf, sizeof (lbuf)),
-		 lo->desc_col, desc, sizeof (desc));
+  fit_row (it, lo, &rt);
 
   if (selected)
     out_str ("\033[48;5;253m\033[38;5;235m");
@@ -1056,45 +894,24 @@ emit_flat_row (const sugg_item_t *it, int selected,
   else
     out_str ("\033[48;5;236m\033[38;5;252m");
   out_str (" ");
-  if (ifield > 0)
-    {
-      /* Only directory-like entries carry an icon; other rows pad the
-	 field with spaces so names stay aligned. */
-      if (dirish_icon (icon))
-	{
-	  istr = glyph_for (icon, unicode);
-	  iw = unicode ? display_width (istr) : ICON_ASCII_WIDTH;
-	  if (iw > ifield)
-	    iw = ifield;
-	  out_str (istr);
-	}
-      else
-	iw = 0;
-      for (i = 0; i < ifield - iw + 1; i++)
-	out_str (" ");
-    }
-  out_str (name);
+  out_str (rt.name);
   if (selected == 0)
     out_str ("\033[38;5;252m");
   /* Pad out the name column, then the fixed gap: the next character
      written is the first column of the description, at the same X on
      every row. */
-  for (i = 0; i < lo->name_col - nw + SUGG_NAME_GAP; i++)
-    out_str (" ");
+  out_spaces (lo->name_col - rt.nw + lo->gap);
   /* Descriptions are secondary text: faint (SGR 2) and italic (SGR 3)
      over a dimmer grey, so the command name stays the thing the eye
      lands on.  Both attributes degrade quietly - a terminal without
-     italics simply ignores SGR 3 - and neither affects layout, because
-     every width above is measured from the plain text and the escapes
-     are emitted separately.  The row ends with a full reset, so nothing
-     leaks into what the shell prints next. */
+     italics simply ignores SGR 3 - and neither affects layout.  The row
+     ends with a full reset, so nothing leaks into what the shell prints
+     next. */
   out_str (selected ? "\033[2;3;38;5;60m" : "\033[2;3;38;5;244m");
-  if (dw > 0)
-    out_str (desc);
+  out_str (rt.desc);
   /* Fill the rest of the description column so the shaded strip is the
      same width on every row. */
-  for (i = 0; i < lo->desc_col - dw; i++)
-    out_str (" ");
+  out_spaces (lo->desc_col - rt.dw);
 
   /* The trailing column: the scrollbar gutter while the list scrolls,
      otherwise the plain pad.  Both are exactly one column wide, so the
@@ -1113,61 +930,36 @@ emit_flat_row (const sugg_item_t *it, int selected,
      frame flush with the right edge) erases that column's character. */
 }
 
-/* Append one popup content row: "| <icon> <text><pad> |".  Terminals
-   disagree on how many columns emoji with variation selectors advance
-   (e.g. GNOME Terminal advances U+2699 U+FE0F by one column but
-   U+1F558 by two), so each icon's width is measured with the same
-   wcwidth-based function used for the text and padded out to a fixed
-   ICON_UTF8_WIDTH-column field; the right border then lands in the
-   same column on every row.
+/* Append one box-theme row: "| name<gap>description |", in the same
+   columns as the flat theme's, with the description faint.  Only
+   basic attributes are used, since this theme is the one for terminals
+   and locales the flat theme's 256 colours may not suit.
 
    SCROLL is this row's SCROLL_* gutter state.  The box theme has no pad
    column to spare, so the thumb is drawn over the right border itself:
    the frame keeps its width and the bar reads as a thickening of the
    edge it already has.  SCROLL_TRACK is the plain border, which is
-   exactly the faint groove a track should look like.
-
-   TEXT is clipped to the frame: the inner width is capped at the popup
-   and terminal widths, and an unclipped long name pushed the right
-   border past the edge, where the terminal wrapped it onto the next
-   row. */
+   exactly the faint groove a track should look like. */
 static void
-emit_row (const char *text, int icon, int selected, int inner, int unicode,
-	  int field, int scroll)
+emit_box_row (const sugg_item_t *it, int selected, const popup_layout_t *lo,
+	      int unicode, int scroll)
 {
-  const char *istr;
-  char sbuf[SAFE_MAX], clip[SAFE_MAX];
-  int iw, tw, pad, i, nb;
+  row_text_t rt;
 
-  text = safe_text (text, sbuf, sizeof (sbuf));
-  nb = bytes_for_cols (text, inner - (field > 0 ? field + 1 : 0));
-  memcpy (clip, text, nb);
-  clip[nb] = '\0';
-  text = clip;
-  tw = display_width (text);
+  fit_row (it, lo, &rt);
 
   out_str (unicode ? "\033[90m\342\224\202\033[0m " : "\033[90m|\033[0m ");
   if (selected)
     out_str ("\033[7m");
-  if (field > 0)
+  out_str (rt.name);
+  out_spaces (lo->name_col - rt.nw + lo->gap);
+  if (lo->desc_col > 0)
     {
-      if (dirish_icon (icon))
-	{
-	  istr = glyph_for (icon, unicode);
-	  iw = unicode ? display_width (istr) : ICON_ASCII_WIDTH;
-	  if (iw > field)
-	    iw = field;
-	  out_str (istr);
-	}
-      else
-	iw = 0;
-      for (i = 0; i < field - iw + 1; i++)
-	out_str (" ");
+      out_str ("\033[2m");
+      out_str (rt.desc);
+      out_spaces (lo->desc_col - rt.dw);
+      out_str ("\033[22m");
     }
-  out_str (text);
-  pad = inner - (field > 0 ? field + 1 : 0) - tw;
-  for (i = 0; i < pad; i++)
-    out_str (" ");
   if (selected)
     out_str ("\033[0m");
   if (scroll == SCROLL_THUMB)
@@ -1221,13 +1013,11 @@ int
 sugg_popup_draw (sugg_item_t *items, int count, int sel,
 		 int anchor_cols, int reset_window)
 {
-  int trows, tcols, i, w;
-  int unicode, flat, iconw, inner, width, visible, nrows;
+  int trows, tcols, i;
+  int unicode, flat, width, visible, nrows;
   int v, botlin, top, avail, start_col, old_bottom;
-  flat_layout_t lo = { 0 };	/* only used when FLAT; initialized so the
-				   box theme's path cannot read it stale */
+  popup_layout_t lo;
   scrollbar_t sb = { 0, 0 };
-  char buf[SAFE_MAX];
 
   if (count <= 0)
     return -1;
@@ -1244,15 +1034,11 @@ sugg_popup_draw (sugg_item_t *items, int count, int sel,
   unicode = utf8_locale_p ();
   flat = flat_theme_p (unicode);
 
-  /* The popup is plain text: no folder glyphs, no arrows, no icon
-     column at all.  Directory rows are still distinguishable - they
-     keep their trailing '/' and their "directory"/"parent directory"
-     label - but nothing decorative is drawn and, because the icon
-     field is zero, no horizontal space is reserved for one either, so
-     every suggestion type starts its name in the same column.  The
-     icon tables remain part of the renderer even though this layout
-     currently reserves no icon column. */
-  iconw = 0;
+  /* The popup is plain text: no glyphs and no icon column.  A
+     directory row keeps its trailing '/' and its "directory" or
+     "parent directory" label, so nothing decorative is needed to tell
+     it apart, and every suggestion type starts its name in the same
+     column. */
 
   /* The frame may scroll the screen to make room, but the edit area has
      to stay on it: rows available are those the edit area leaves. */
@@ -1280,34 +1066,13 @@ sugg_popup_draw (sugg_item_t *items, int count, int sel,
      which is why one implementation covers every popup mode. */
   scrollbar_compute (count, visible, win_first, &sb);
 
-  if (flat)
-    {
-      /* All measuring happens here, once; the renderer below only
-	 consumes the result. */
-      if (compute_flat_layout (items, count, tcols, iconw, visible, &lo) != 0)
-	return -1;
-      width = lo.width;
-      inner = 0;
-      nrows = lo.visible;
-    }
-  else
-    {
-      /* Inner width: (optional icon field + space) + widest text. */
-      inner = (iconw > 0 ? iconw + 1 : 0) + 1;
-      for (i = 0; i < count; i++)
-	{
-	  w = (iconw > 0 ? iconw + 1 : 0) +
-	      display_width (safe_text (items[i].text, buf, sizeof (buf)));
-	  if (w > inner)
-	    inner = w;
-	}
-      if (inner + 4 > POPUP_MAX_WIDTH)
-	inner = POPUP_MAX_WIDTH - 4;
-      if (inner + 4 > tcols)
-	inner = tcols - 4;
-      width = inner + 4;	/* border + spaces + inner + space + border */
-      nrows = visible + 2;
-    }
+  /* All measuring happens here, once; the renderers below only consume
+     the result. */
+  if (compute_layout (items, count, tcols, flat ? FLAT_EDGES : BOX_EDGES,
+		      flat, visible, &lo) != 0)
+    return -1;
+  width = lo.width;
+  nrows = flat ? lo.visible : lo.visible + 2;
 
   start_col = cursor_column () - anchor_cols;
   if (start_col + width > tcols)
@@ -1333,13 +1098,12 @@ sugg_popup_draw (sugg_item_t *items, int count, int sel,
       out_right (start_col);
       if (flat)
 	emit_flat_row (&items[win_first + i], (win_first + i) == sel, &lo,
-		       unicode, scroll_row_kind (&sb, i));
+		       scroll_row_kind (&sb, i));
       else if (i == 0 || i == nrows - 1)
-	emit_border (i == 0 ? 0 : 1, inner, unicode);
+	emit_border (i == 0 ? 0 : 1, width - BOX_EDGES, unicode);
       else
-	emit_row (items[win_first + i - 1].text, items[win_first + i - 1].icon,
-		  (win_first + i - 1) == sel, inner, unicode, iconw,
-		  scroll_row_kind (&sb, i - 1));
+	emit_box_row (&items[win_first + i - 1], (win_first + i - 1) == sel,
+		      &lo, unicode, scroll_row_kind (&sb, i - 1));
     }
 
   /* Rows of an earlier, taller frame that this one no longer covers. */

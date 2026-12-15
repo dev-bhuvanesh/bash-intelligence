@@ -349,8 +349,12 @@ else). They are simply not connected to the shell. See
   replaced by drawing relative to readline's edit area (invariant 12).
 * `SUGG_HIST_SCAN` — referenced only by a stale comment.
 * `lib/readline/intellisense/` — an empty directory.
-* popup icons — [popup.c:1255](../lib/readline/popup.c#L1255) pins
-  `iconw = 0`.
+* popup icons — the glyph tables (emoji, ASCII, Nerd Font, Font
+  Awesome), their selector `BASH_INTELLISENSE_ICONS` and the icon-column
+  plumbing, unreachable since the layout stopped reserving a column.
+  An icon class now shows as its label, its name colour and, for a
+  directory-like class (`sugg_icon_dir_p()`, `fileicons.c`), a trailing
+  `/`.
 
 ### Modes — [suggestion.c:80-84](../lib/readline/suggestion.c#L80-L84)
 
@@ -581,7 +585,7 @@ Recorded so nobody rediscovers them.
 * **Data over code.** New commands go in tables, not new branches.
 * **Smallest change that works.**
 * **Reuse existing mechanisms.** The bindings, trie, caches, ranking
-  comparator and icon tables already exist. Extend them.
+  comparator and icon classes already exist. Extend them.
 * **Respect the layering.** Layout stays separate from rendering;
   `pkgmgr.c` builds strings and `pkg.def` executes them; providers are
   selected by argument *type*, never by name.

@@ -149,7 +149,7 @@ through `cache.c` and `matcher.c`.
 | `dirstamp.c/.h` | One stamp of a directory — identity, nanosecond times, size — compared field by field; a listing read within two seconds of the directory's last change is re-read on next use. |
 | `histmatch.c/.h` | Promoted command lines from the engine's own session table in `ranking.c`, not the shell's history list. Session-only. |
 | `ranking.c/.h` | Per-session frequency/recency tables (RAM only, bounded at 4,096 entries). Comparator: exact prefix → frequency → recency → global popularity → alphabetical. |
-| `popup.c/.h` | Renderer. Plain VT100/ECMA-48 escapes, one `write(2)` per frame, drawn relative to readline's own edit area — it never queries the terminal. Contains the layout calculator (`compute_flat_layout`) kept separate from row rendering, and the one escaping pass every displayed name goes through. |
+| `popup.c/.h` | Renderer. Plain VT100/ECMA-48 escapes, one `write(2)` per frame, drawn relative to readline's own edit area — it never queries the terminal. Contains the layout calculator (`compute_layout`), shared by the flat and box themes and kept separate from row rendering, and the one escaping pass every displayed name goes through. |
 | `descriptions.c/.h` | The large data file: 2,256 curated command descriptions, 90 tool-family fallback patterns, a global popularity tier table, and flag/subcommand tables for 28 commands. Description and popularity lookups are binary searches over a name-sorted index built on first use. |
 | `fileicons.c/.h` | Extension/filename → icon class, used by file-mode classification; and whether a mount point holds removable media (`removable_roots[]`). |
 | `fuzzy.c/.h` | Typo-tolerant matching: optimal string alignment distance (Levenshtein **plus adjacent transposition**) with early cutoff, scored against popularity. |
@@ -515,7 +515,7 @@ BASH_INTELLISENSE=0 ./bash -i    # kill switch
 * **Make the smallest change that works.** Do not rewrite a working
   section to change one line.
 * **Reuse existing mechanisms.** Readline bindings, the trie, the LRU
-  cache, the ranking comparator and the icon tables already exist —
+  cache, the ranking comparator and the icon classes already exist —
   extend them rather than adding parallel machinery.
 * **Keep changes compatible with the architecture**: layout stays
   separate from rendering; `pkgmgr.c` builds strings and `pkg.def`
